@@ -190,7 +190,7 @@ class RecentReplyStyle:
         now = time.monotonic()
         rows = self._recent(key)
         # Include the premise beyond the opening; bounded delivered bot text only.
-        opening = ' '.join(re.findall(r"[^\W\d_]+", re.sub(r'<a?:\w+:\d+>', '', text).casefold())[:45])[:260]
+        opening = ' '.join(re.findall(r"[^\W\d_]+", re.sub(r'<a?:\w+:\d+>', '', text).casefold())[:22])[:120]
         if opening:
             rows.append((now, opening))
             self._channels[key] = rows

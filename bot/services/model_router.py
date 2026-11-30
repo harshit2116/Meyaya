@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
 import asyncio
+import time
 from typing import Any, cast
 
 from bot.logging.telemetry import current_model_context, event, record_route_deadline
@@ -238,10 +239,15 @@ class ModelRouter(LLMProvider):
             if len(candidates) == 1:
                 candidate_budget = remaining
             elif index == 0:
-                # Cap primary below half on long multi-fallback budgets so a slow
-                # 503 on model 1 cannot starve every fallback model to 2-3 seconds.
-                primary_share = 0.45 if budget >= 25.0 and len(candidates) > 2 else 0.70
-                candidate_budget = min(remaining, budget * primary_share)
+                # Cap interactive chat primary at 7s when a fast fallback exists so a
+                # stalled primary model never traps members for 14+ seconds.
+                if feature == "chat" and budget <= 20.0:
+                    candidate_budget = min(remaining, 7.0)
+                else:
+                    # Cap primary below half on long multi-fallback budgets so a slow
+                    # 503 on model 1 cannot starve every fallback model to 2-3 seconds.
+                    primary_share = 0.45 if budget >= 25.0 and len(candidates) > 2 else 0.70
+                    candidate_budget = min(remaining, budget * primary_share)
             elif budget >= 15.0:
                 candidate_budget = min(remaining, max(12.0, remaining * 0.65))
             else:
@@ -268,6 +274,13 @@ class ModelRouter(LLMProvider):
                         images=images,
                     )
             except TimeoutError:
+                # Cool down all underlying key slots for this stalled model so subsequent
+                # turns skip it immediately instead of burning another timeout cycle.
+                cooldown_until = time.monotonic() + 90.0
+                for sub in getattr(candidate, "services", (candidate,)):
+                    avail = getattr(sub, "availability", None)
+                    if avail is not None and hasattr(avail, "retry_at"):
+                        avail.retry_at = max(avail.retry_at, cooldown_until)
                 if index == 0:
                     event("llm_primary_deadline", model=getattr(candidate, "model", None))
                 result = None
