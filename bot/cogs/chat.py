@@ -30,7 +30,9 @@ from bot.utils.command_timing import timing_stage
 from bot.utils.typing import background_typing
 from bot.services.usage import ChatLimitReached, is_silence
 from bot.services.autoresponder import reply_policy, is_conversation_closing
-from bot.services.chat_boundaries import is_low_effort_reply, is_empty_reply, direct_hostility, ShortReplyBudget
+from bot.services.chat_boundaries import (
+    ShortReplyBudget, contains_severe_slur, direct_hostility, is_empty_reply, is_low_effort_reply,
+)
 from bot.services.conversation_quality import (
     RecentReplyStyle, command_output, external_command, plain_reply, prose_only,
     temporal_context, theatrical_requested, time_record, utc_time,
@@ -77,6 +79,33 @@ MAX_BATCH_MESSAGES = 6
 MAX_BATCH_TEXT_LENGTH = 6000
 MAX_BATCH_REPLY_CONTEXT = 4000
 MAX_CUSTOM_EMOJIS_IN_PROMPT = 64
+QUOTA_NOTICE_COOLDOWN_SECONDS = 120
+
+_TRIVIAL_GREETING_RE = re.compile(
+    r"^(?:h+i+|h+e+y+|h+e+l+o+|h+l+o+|y+o+|s+u+p+|w+a+s+u+p+|g+m+|g+n+|"
+    r"morning|good\s+morning|night|good\s+night|namaste|salam|salaam|heya|hiya|"
+    r"hru|wyd|lol|lmao|bruh)$",
+    re.IGNORECASE,
+)
+_COMMON_NON_NAME_WORDS = frozenset(
+    {
+        "you", "your", "all", "everyone", "everybody", "guys", "bro", "bros", "dude",
+        "man", "men", "sis", "girl", "boy", "mate", "pal", "bud", "buddy", "chat",
+        "team", "folks", "yall", "meyaya", "bot", "there", "here", "what", "why",
+        "how", "who", "when", "where", "this", "that", "the", "and", "but", "not",
+        "just", "wait", "lol", "lmao", "omg", "nah", "yeah", "yes", "yep", "nope",
+        "hey", "hello", "good", "nice", "cool", "bruh", "same", "true", "real",
+        "please", "pls", "thank", "thanks", "sorry", "okay", "ok", "well", "also",
+    }
+)
+
+
+def _is_trivial_greeting(text: str) -> bool:
+    stripped = re.sub(r"<@!?\d+>|<a?:\w+:\d+>", " ", text or "")
+    cleaned = re.sub(r"[^\w\s]", "", stripped).strip()
+    if not cleaned or len(cleaned) > 14 or "?" in (text or ""):
+        return False
+    return bool(_TRIVIAL_GREETING_RE.fullmatch(" ".join(cleaned.split())))
 
 DAILY_COMMAND_TERMS = {
     "dumb": r"dumbest(?:\s+(?:person|member))?",
@@ -164,6 +193,8 @@ class ChatCog(commands.Cog):
         self._context_reads = OptionalContext()
         self._memory_callbacks = MemoryCallbackGate(getattr(bot, "redis", None))
         self._busy_notices: dict[int, float] = {}
+        self._quota_notices: dict[int, float] = {}
+        self._proactive_streak: dict[int, tuple[int, int]] = {}
         self._active_chats = 0
         self._chat_conversations: dict[tuple[int, int, int], ChatConversation] = {}
         self._closing_chats = False
@@ -171,6 +202,7 @@ class ChatCog(commands.Cog):
         self._reply_style = RecentReplyStyle()
         self._continuity = ConversationContinuity()
         self._bot_name_cache: dict[int, tuple[float, tuple[str, ...]]] = {}
+        self._human_name_cache: dict[int, tuple[float, dict[str, set[int]]]] = {}
 
     def _other_bot_names(self, guild: discord.Guild) -> tuple[str, ...]:
         """Cache roster reads so a busy large guild is not scanned per message."""
@@ -186,6 +218,59 @@ class ChatCog(commands.Cog):
             self._bot_name_cache.pop(next(iter(self._bot_name_cache)))
         self._bot_name_cache[guild.id] = (now+300,names)
         return names
+
+    def _other_human_names(self, guild: discord.Guild) -> dict[str, set[int]]:
+        """Cache human display/user name tokens per guild to avoid scanning large rosters."""
+        now = time.monotonic()
+        cached = self._human_name_cache.get(guild.id)
+        if cached and cached[0] > now:
+            return cached[1]
+        from itertools import islice
+        mapping: dict[str, set[int]] = {}
+        for member in islice((m for m in getattr(guild, "members", ()) if not getattr(m, "bot", False)), 500):
+            member_id = getattr(member, "id", None)
+            if not isinstance(member_id, int):
+                continue
+            for raw in (getattr(member, "display_name", ""), getattr(member, "name", "")):
+                if not raw:
+                    continue
+                cleaned = raw.strip().casefold()
+                candidates = [cleaned]
+                first = re.match(r"([a-z0-9_]{3,24})", cleaned)
+                if first:
+                    candidates.append(first.group(1))
+                for token in candidates:
+                    if len(token) >= 3 and token not in _COMMON_NON_NAME_WORDS:
+                        mapping.setdefault(token, set()).add(member_id)
+        if len(self._human_name_cache) >= 512:
+            self._human_name_cache.pop(next(iter(self._human_name_cache)))
+        self._human_name_cache[guild.id] = (now + 300, mapping)
+        return mapping
+
+    def _addressed_to_other_member(self, message: discord.Message, content: str) -> bool:
+        """Detect messages opening with another human guild member's name (e.g. 'Emma hug me')."""
+        if message.guild is None:
+            return False
+        author_id = getattr(getattr(message, "author", None), "id", None)
+        bot_user_id = getattr(getattr(self.bot, "user", None), "id", None)
+        for mentioned in getattr(message, "mentions", ()):
+            mid = getattr(mentioned, "id", None)
+            if mid not in (None, author_id, bot_user_id) and not getattr(mentioned, "bot", False):
+                return True
+        leading = re.match(
+            r"^\s*(?:(?:hey|hi|yo|oi|yo+|ay|ayo|pls|please)\s+)?([a-z][a-z0-9_]{2,23})(?=[\s,:.!?]|$)",
+            content.casefold(),
+        )
+        if not leading:
+            return False
+        token = leading.group(1)
+        if token in _COMMON_NON_NAME_WORDS:
+            return False
+        member_names = self._other_human_names(message.guild)
+        matched_ids = member_names.get(token)
+        if not matched_ids:
+            return False
+        return any(mid != author_id for mid in matched_ids)
 
     async def cog_unload(self) -> None:
         self._closing_chats = True
@@ -254,6 +339,9 @@ class ChatCog(commands.Cog):
             activity.append(now)
             while activity and now - activity[0] > PROACTIVE_ACTIVITY_WINDOW_SECONDS:
                 activity.popleft()
+            streak_entry = self._proactive_streak.get(message.channel.id)
+            if streak_entry is not None and streak_entry[0] != message.author.id:
+                self._proactive_streak.pop(message.channel.id, None)
         if self._continuity.observe(message):
             return
         followup_question = self._take_followup(message)
@@ -605,6 +693,15 @@ class ChatCog(commands.Cog):
             self._busy_notices[key] = now
             await message.reply(text, mention_author=False)
 
+    async def _quota_notice(self, message: discord.Message, text: str) -> None:
+        now = time.monotonic()
+        key = message.channel.id
+        if now - self._quota_notices.get(key, float('-inf')) >= QUOTA_NOTICE_COOLDOWN_SECONDS:
+            if len(self._quota_notices) >= 256:
+                self._quota_notices.pop(next(iter(self._quota_notices)))
+            self._quota_notices[key] = now
+            await message.reply(text, mention_author=False)
+
     async def _respond_to_group(self, entries: list[ChatEntry]) -> Any:
         return await self._review_response(entries[-1].message,
             lambda: self._generate_group_response(entries), batch=entries)
@@ -790,10 +887,19 @@ class ChatCog(commands.Cog):
         context_started = time.monotonic()
         chat_memory = self.bot.build_chat_memory_service()
 
+        trivial_greeting = (
+            reply_context is None
+            and not batch
+            and _is_trivial_greeting(user_text)
+        )
+        recall_query = "" if trivial_greeting else user_text
+
         async def load_history() -> list[Any]:
             return await self._context_reads.read('history', lambda: chat_memory.get_history(message.channel.id, message.author.id)) if chat_memory else []
 
         async def load_live_web() -> str | None:
+            if trivial_greeting:
+                return None
             build_llm = getattr(self.bot, "build_llm_provider", None)
             llm_provider = build_llm() if callable(build_llm) else None
             return await fetch_live_chat_context(
@@ -811,8 +917,8 @@ class ChatCog(commands.Cog):
             live_web_facts,
         ) = await asyncio.gather(
             self._build_context_lines(context_message),
-            self._context_reads.read('memories', lambda: self._load_memories(guild_id, message.author.id, user_text)),
-            self._context_reads.read('lore', lambda: self._load_server_lore(guild_id, user_text)),
+            self._context_reads.read('memories', lambda: self._load_memories(guild_id, message.author.id, recall_query)),
+            self._context_reads.read('lore', lambda: self._load_server_lore(guild_id, recall_query)),
             load_history(),
             self._context_reads.read('channel', lambda: self._recent_proactive_messages(message, allow_fetch=False)),
             load_live_web(),
@@ -834,15 +940,10 @@ class ChatCog(commands.Cog):
         context_lines.append(
             f"AVAILABLE RECALL EVIDENCE: {len(memory_lines)} stored facts, "
             f"{len(lore_lines)} shared lore entries, {len(history)} recent history messages. "
-            "These are only the details accessible for this request, not proof that a "
-            "conversation never happened. If asked to recall something absent from these "
-            "sources, current messages and the quoted result, say you don't have that "
-            "detail in your available context and ask for a reminder. Never invent a "
-            "memory, a past quote, or pretend an old image was inspected. An empty "
-            "context can mean no saved data, expiry, restart or a read failure; you do "
-            "not know which. Do not claim a database outage, deleted memory or AI outage "
-            "without explicit runtime evidence. AI generation failure is reported by "
-            "the application separately, not by pretending you forgot the user."
+            "Absent details are not proof that a conversation never happened; say you don't "
+            "have that detail in available context and ask for a reminder instead of inventing "
+            "memories or claiming you inspected old images. Do not claim a database outage, "
+            "deleted memory, or AI outage without runtime evidence."
         )
         emoji_instruction = self._custom_emoji_instruction(usable_emojis)
         if emoji_instruction is not None:
@@ -900,7 +1001,7 @@ class ChatCog(commands.Cog):
                 )
             except ChatLimitReached as exc:
                 outcome('quota_limited')
-                await message.reply(str(exc), mention_author=False)
+                await self._quota_notice(message, str(exc))
                 return
             except AILimitReached as exc:
                 outcome('guard_limited')
@@ -923,9 +1024,14 @@ class ChatCog(commands.Cog):
             return CHAT_INTERRUPTED
         generation_ready = time.monotonic()
         if generation_ready - context_started >= 2:
-            logger.info("slow_chat context_ms=%.0f generation_and_quota_ms=%.0f",
-                        (context_ready - context_started) * 1000,
-                        (generation_ready - context_ready) * 1000)
+            diag = current_model_diagnostic()
+            logger.info(
+                "slow_chat context_ms=%.0f generation_and_quota_ms=%.0f model=%s fallback=%s",
+                (context_ready - context_started) * 1000,
+                (generation_ready - context_ready) * 1000,
+                diag.get("model"),
+                diag.get("fallback_reason"),
+            )
         if not self.bot.chat_allowed(message.guild.id, message.channel.id):
             outcome('access_changed')
             return
@@ -1353,6 +1459,10 @@ class ChatCog(commands.Cog):
             return
 
         content = (message.content or "").strip()
+        if contains_severe_slur(content):
+            return
+        if not followup_question and not mass_ping and self._addressed_to_other_member(message, content):
+            return
         others = self._other_bot_names(message.guild)
         if self._continuity.quiet(message) or (
             not followup_question and not mass_ping and unsolicited_fragment(content, others)
@@ -1396,6 +1506,9 @@ class ChatCog(commands.Cog):
         activity = self._guild_activity.get(guild_id, ())
         probability, guild_cooldown = reply_policy(len(activity))
         channel_cooldown = guild_cooldown
+        last_streak_author, streak_count = self._proactive_streak.get(channel_id, (0, 0))
+        if not followup_question and last_streak_author == message.author.id and streak_count >= 2:
+            channel_cooldown = min(1800, channel_cooldown * (2 ** min(streak_count - 1, 3)))
         if guild_id in self._proactive_inflight:
             return
         if not followup_question and now - self._last_proactive_attempt.get(guild_id, float("-inf")) < 60:
@@ -1469,6 +1582,8 @@ class ChatCog(commands.Cog):
                 "This is an automatic conversation opportunity. Meyaya was not mentioned. "
                 "Join naturally when you can answer a question, react to a shared experience, or "
                 "continue the current topic with one short, relevant, in-character reply. "
+                "If the message is addressed to another person in the channel or is a one-sided "
+                "monologue that does not need a bot, emit exactly NO_REPLY. "
                 "Hindi and Hinglish are welcome; match the speaker language naturally. "
                 "Otherwise reply with exactly NO_REPLY. Do not emit hidden directives or run commands. "
                 "Use the recent same-channel messages to understand references, the topic, and who "
@@ -1561,6 +1676,12 @@ class ChatCog(commands.Cog):
             if len(self._last_proactive_channel) >= 2048 and channel_id not in self._last_proactive_channel:
                 self._last_proactive_channel.pop(next(iter(self._last_proactive_channel)))
             self._last_proactive_channel[channel_id] = now
+            if len(self._proactive_streak) >= 2048 and channel_id not in self._proactive_streak:
+                self._proactive_streak.pop(next(iter(self._proactive_streak)))
+            self._proactive_streak[channel_id] = (
+                message.author.id,
+                streak_count + 1 if last_streak_author == message.author.id else 1,
+            )
             if chat_memory is not None:
                 await chat_memory.append_turn(channel_id, message.author.id, content,
                     rendered_reply[:MAX_DISCORD_MESSAGE_LENGTH], speaker_label=self._speaker_label(message.author),
@@ -1771,7 +1892,11 @@ class ChatCog(commands.Cog):
         failed_command: bool = False,
     ) -> str:
         request = '\n'.join(entry.text for entry in entries) if entries else (message.content or '')
-        text = command_output(text, request, failed=failed_command)
+        guild = getattr(message, 'guild', None)
+        guild_id = guild.id if guild is not None else None
+        prefix_fn = getattr(self.bot, 'prefix_for_guild', None)
+        server_prefix = prefix_fn(guild_id) if callable(prefix_fn) else 'uwu'
+        text = command_output(text, request, failed=failed_command, prefix=server_prefix)
         text = plain_reply(text, theatrical=theatrical_requested(request))
         return self._render_custom_emojis(text, emojis).strip()
 
@@ -2424,18 +2549,22 @@ class ChatCog(commands.Cog):
                 lines.extend(await self._context_reads.read('profile', lambda: self._profile_context_lines(message)))
 
         server_prefix = self.bot.prefix_for_guild(message.guild.id if message.guild else None)
-        lines.extend(command_knowledge(self.bot, message.content, prefix=server_prefix))
+        lines.extend(
+            command_knowledge(
+                self.bot,
+                message.content,
+                prefix=server_prefix,
+                compact_if_casual=True,
+            )
+        )
         voice = getattr(message.guild, 'voice_client', None)
         connected = bool(voice and voice.is_connected())
         voice_enabled = bool(message.guild and getattr(self.bot, 'feature_enabled', lambda *_: True)(message.guild.id, 'Voice Chat'))
         lines.append(
-            'VERIFIED CAPABILITIES: /join requests voice connection after permission and capacity checks; '
-            '/leave disconnects. Voice currently connected in this server: ' + str(connected) + '. '
-            'Voice feature enabled in this server: ' + str(voice_enabled) + '. '
-            'A disconnected voice client is not proof voice is disabled or unavailable. '
-            'Only the application can verify a failed connection. Voice input is member microphone '
-            'audio, not Discord screen-share/video or guaranteed music/stream audio. Offer company '
-            'without claiming to watch or hear media that has not been provided.'
+            f"VERIFIED CAPABILITIES: /join connects voice; /leave disconnects. "
+            f"Voice connected: {connected}; enabled: {voice_enabled}. "
+            "Disconnected does not mean disabled. Voice hears member mic audio only, "
+            "not screen-share/video or unprovided media."
         )
         lines.append(f"Written command prefix here: {self.bot.prefix_for_guild(message.guild.id if message.guild else None)}")
         studio: Any = self.bot.get_cog("ProfileStudioCog")

@@ -134,12 +134,33 @@ def _own_clauses(text: str | None) -> list[str]:
     return [clause.strip() for clause in clauses if clause.strip() and not reporting.search(clause.strip())]
 
 
+_SEXUAL_HARASSMENT_RE = re.compile(
+    r"\b(?:let'?s|wana|want to|gona|going to|can i|lemme|let me)\s+"
+    r"(?:fuck|fuk|fk|bang|smash|finger|grope|rape|sex|suck|breed)\b|"
+    r"\b(?:fuck|fuk|fk)\s+(?:me|you|u|her)\s+(?:raw|hard|no condom|without (?:a )?condom)\b|"
+    r"\bno condom\b|\bbaby making rituals?\b|\bsend nudes\b|\bsit on my face\b|"
+    r"\bsuck\s+(?:my|your|ur)\s+(?:dick|cock|dih)\b|"
+    r"\b(?:your|ur)\s+(?:robot\s+)?(?:dih|dick|cock|pussy|tits|boobs|ass)\b"
+)
+_SEVERE_SLUR_RE = re.compile(
+    r"\b(?:n[i1!l]+g+[e3a4@]+r+s?|f[a4@]+g+[o0]+t+s?|r[e3]+t[a4@]+r+d+s?|k[i1!]+k[e3]+s?)\b"
+)
+
+
+def contains_severe_slur(text: str | None) -> bool:
+    """Detect unmistakable hate-speech slurs so unsolicited auto_chat stays silent."""
+    folded = _fold_words(_normalize(text))
+    return bool(_SEVERE_SLUR_RE.search(folded))
+
+
 def direct_hostility(text: str | None, *, directed: bool = False) -> bool:
-    """Recognize current direct abuse, including the Hinglish forms seen in chat."""
+    """Recognize current direct abuse or explicit sexual harassment aimed at Meyaya."""
     if not directed and not re.search(r'\bmeyaya\b', _normalize(text)):
         return False
     for clause in _own_clauses(text):
         folded = _fold_words(clause)
+        if _SEXUAL_HARASSMENT_RE.search(folded):
+            return True
         if re.search(
             r"\b(?:f(?:u|v|\*)?c?k|fuk|fk)\s+(?:you|u|of)\b|"
             r"\b(?:shut (?:the fuck )?up|kil yourself|kys|chup (?:kar|ho)|bakwas band|"
@@ -163,36 +184,22 @@ def model_hostility_eligible(text: str | None, *, directed: bool) -> bool:
 
 
 DEFENSIVE_CHAT_RULES = (
-    'CHAT BOUNDARIES: '
-    'Greetings such as hi, hy, hello and short acknowledgements are welcome for up to three '
-    'delivered social turns, as allowed by the runtime short-reply budget. When an approved '
-    'short social turn is supplied, answer briefly and naturally in the appropriate language; '
-    'do not emit NO_REPLY solely because it is short or a greeting. After the allowance, '
-    'application code pauses only short replies until a meaningful exchange or an idle reset. '
-    'Emoji-only and punctuation-only messages always remain silent. '
-    'Do not keep a conversation alive by interrogating empty replies, greeting spam, '
-    'stretched acknowledgements, vague filler, or spelling variations. Do not mock someone for '
-    'one-word replies, teach grammar they did not ask for, or invent a new question to get engagement. '
-    'Outside an approved short social turn, if there is no useful contribution, return exactly NO_REPLY. '
-    'A short factual answer to your actual question, a clear question, and an actionable request '
-    'are different from empty acknowledgements. Answer those naturally without starting another interview. '
-    'PROPORTIONATE TONE AND DIRECT ABUSE: Default to warm, relaxed, and playful energy. '
-    'Members who are chilling, joking, teasing, being sarcastic, sending GIFs or memes, asking '
-    'why you switched languages, or giving casual banter or criticism are NOT abusing you: '
-    'respond lightly, playfully, or calmly, and NEVER snap, scold, act hostile, or insult their '
-    'intelligence. Reserve sharp or cutting comebacks strictly for genuinely extreme, explicit, '
-    'mean-spirited personal abuse, heavy profanity, or threats aimed directly at you by the '
-    'verified current speaker. Only in that extreme case, deliver one or two proportionate '
-    'sentences aimed at their actual words and behavior, matching their current language and '
-    'script (including Romanized Hindi/Hinglish), then drop the sharp edge immediately once the '
-    'tone cools down. Do not default to moral lectures such as please be respectful, tameez se '
-    'baat karo, or stop using bad language. Do not repeat gasps, sighs, stage directions, or '
-    'stock roast lines. Family-directed extreme abuse is still abuse toward you even though you '
-    'do not have a real family. Attack their empty argument, never their actual family, identity, '
-    'body, vulnerabilities, or invented personal facts. Do not echo sexual threats, use '
-    'protected-class slurs, encourage self-harm, or organize a pile-on. Quoted insults, reports, '
-    'translations, legitimate criticism, playful roasting, and consensual banter are never direct '
-    'abuse. Only the speaker of a new message may receive a rude assessment; another person quoted '
-    'or mentioned must never receive their strike. Never claim or announce a ban, block, report, '
-    'punishment, or permission action. Application code handles repeated hostility silently.'
+    'CHAT BOUNDARIES: Answer approved short greetings/acknowledgements briefly and '
+    'naturally in the speaker\'s language (do not emit NO_REPLY just because a turn is '
+    'short; runtime handles short-reply limits and silent emoji/punctuation turns). '
+    'Do not interrogate filler, mock short replies, lecture grammar, or force engagement '
+    'questions. Outside approved short turns, return NO_REPLY if there is nothing useful '
+    'to add; answer real questions, answers, and requests naturally. '
+    'TONE AND ABUSE: Stay warm, relaxed, and playful by default. Banter, teasing, '
+    'sarcasm, memes, GIFs, or mild criticism are NOT abuse: respond lightly and never '
+    'snap or insult intelligence. Reserve sharp comebacks strictly for genuinely extreme, '
+    'explicit, mean-spirited direct abuse, heavy profanity, or threats aimed at you by '
+    'the current speaker (1-2 proportionate sentences matching their language/script, '
+    'targeting their words, dropping the edge once tone cools; no moral lectures or '
+    'stock roasts). Never attack real family, identity, body, or vulnerabilities; never '
+    'echo sexual threats, slurs, self-harm, or pile-ons. Explicit sexual advances or '
+    'anatomical remarks aimed at you are direct harassment: refuse flatly in one short '
+    'sentence without joking along or pitching commands. Quoted insults, reports, '
+    'translations, and playful roasts are not abuse; never strike a quoted/mentioned '
+    'person or announce bans/blocks (runtime handles repeated hostility silently).'
 )

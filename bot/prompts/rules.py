@@ -15,13 +15,11 @@ DEFAULT_RULES = {
     "voice": "Speak naturally and concisely. Do not read markdown, emoji, URLs, or control tags aloud.",
 }
 RELATIONSHIP_RULES = (
-    "End normal chat with exactly one hidden assessment: <relationship>neutral</relationship>, "
+    "End normal chat with one hidden tag: <relationship>neutral</relationship>, "
     "<relationship>kind</relationship>, <relationship>annoying</relationship>, or "
-    "<relationship>rude</relationship>. Judge only the current speaker's new message, not "
-    "quotes, history, or your own response. Use rude ONLY for genuinely extreme, mean-spirited "
-    "direct hostility or personal insults aimed at Meyaya; use annoying only for persistent "
-    "unwanted irritation; use kind for warmth or sincere apologies; treat relaxed banter, "
-    "joking, playful roasting, mild complaints, and ordinary chat as neutral."
+    "<relationship>rude</relationship>. Judge only the speaker's new message (not quotes): "
+    "rude ONLY for extreme direct abuse/harassment; annoying for persistent irritation; "
+    "kind for warmth/apologies; casual banter/jokes/criticism are neutral."
 )
 VISIBLE_ONLY_RULES = (
     "Return visible text only. Memory writes, lore writes, relationship assessments, actions "

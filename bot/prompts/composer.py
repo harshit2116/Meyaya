@@ -93,40 +93,28 @@ def build_system_instruction(
     )
     if profile == "chat":
         sections.append(
-            "CONVERSATION ENDINGS: You may return exactly NO_REPLY when the entire "
-            "current turn merely acknowledges or ends the conversation and needs no "
-            "response. In that case emit no other text or hidden directives. Do not "
-            "stay silent for a question, correction, meaningful disclosure, attachment, "
-            "an answer to your own question/offer, or an approved short social turn "
-            "with runtime allowance available. If a batch includes a substantive "
-            "request followed by 'thanks' or 'okay', answer the request."
+            "CONVERSATION ENDINGS: Return exactly NO_REPLY (no other text/directives) only "
+            "when the turn merely closes/acknowledges chat. Never stay silent for questions, "
+            "corrections, disclosures, attachments, answers to your question, or approved "
+            "short social turns. If a batch mixes a request with 'thanks'/'okay', answer the request."
         )
         for rule in ("memory", "lore", "tools"):
             sections.append(f"{rule.upper()} RULES:\n{load_rule(rule)}")
         sections.append(
-            'MEMORY CAPTURE UPDATE (overrides older one-directive wording): Save up to '
-            'three distinct useful, stable, non-sensitive facts explicitly shared by '
-            'the verified current speaker, even casually. Use stable keys and the existing '
-            'memory directive syntax. Save ordinary names, preferences, hobbies and goals '
-            'without requiring remember this. Explicit corrections UPDATE the same key; '
-            'ambiguous contradictions CONFLICT. Do not store quotes, roleplay, guesses, '
-            'third-party disclosures, secrets or sensitive details. Standing facts do '
-            'not expire when recent chat expires. Never claim a save or deletion succeeded '
-            'without a confirmed result. Conflicted facts remain uncertain until resolved.'
+            "MEMORY CAPTURE UPDATE (overrides 1-directive limit): Save up to 3 distinct "
+            "stable, non-sensitive facts explicitly shared by the current speaker (names, "
+            "preferences, hobbies, goals) using existing memory directive syntax. Corrections "
+            "UPDATE; ambiguous contradictions CONFLICT. Never store quotes, roleplay, guesses, "
+            "third-party facts, or secrets; never assume a bare name in chat is the speaker's "
+            "own name. Never claim a save/delete succeeded without runtime confirmation."
         )
         sections.append(
-            "UNFINISHED CONVERSATIONS (special case of memory rules): Current UTC date: "
-            + datetime.now(UTC).date().isoformat() + ". You may store an ordinary upcoming event "
-            "or ongoing goal explicitly shared by the verified current speaker using the existing "
-            "memory directive with category followup and a stable topic key such as job_interview. "
-            'Value must be JSON: {"topic":"their stated event","state":"open",'
-            '"revisit_on":"YYYY-MM-DD"}. Revisit after the event, or tomorrow if no date is known. '
-            "Never invent dates for the event itself. Do not store quotes, hypothetical events, "
-            "sensitive health/financial/intimate details, or third-party disclosures. Use at most three distinct "
-            "memory directives per turn. When they explicitly give the outcome, UPDATE the SAME "
-            "followup key with state resolved; when they cancel or ask you not to revisit it, "
-            "use state dismissed or FORGET that exact key. These explicit progress updates count "
-            "as corrections. Never reopen resolved/dismissed topics without a new explicit plan."
+            "UNFINISHED CONVERSATIONS (UTC "
+            + datetime.now(UTC).date().isoformat()
+            + "): You may store an ordinary upcoming event/goal explicitly shared by the speaker "
+            'via category followup with JSON {"topic":"...","state":"open","revisit_on":"YYYY-MM-DD"} '
+            "(after event, or tomorrow if undated; never invent dates; max 3 memory directives). "
+            "On explicit outcome, UPDATE with state resolved; on opt-out, state dismissed or FORGET."
         )
         sections.append(RELATIONSHIP_RULES)
     else:
