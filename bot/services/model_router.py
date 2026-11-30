@@ -31,7 +31,6 @@ LIGHT_FEATURES = frozenset(
         "fun",
         "roast",
         "compliment",
-        "excuse",
     }
 )
 FAST_FEATURES = frozenset(

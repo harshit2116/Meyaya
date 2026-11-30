@@ -263,13 +263,17 @@ class InteractionsCog(commands.Cog):
                 return
 
             result = await gif_service.random_anime_gif(query)
+            safe_query = discord.utils.escape_markdown(query.replace("`", "'"))[:120]
             if result.url is None:
-                await ctx.send(f"I could not find a GIF for `{query}`.")
+                await ctx.send(
+                    f"I could not find a GIF for `{safe_query}`.",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
-            embed = meyaya_embed(f"GIF - {query}", tone="info", icon="🎞️")
+            embed = meyaya_embed(f"GIF - {safe_query}", tone="info", icon="🎞️")
             embed.set_image(url=result.url)
-            await ctx.send(embed=embed)
+            await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
         return commands.Command(
             callback,
@@ -287,13 +291,17 @@ class InteractionsCog(commands.Cog):
                 return
 
             result = await gif_service.random_anime_gif(query)
+            safe_query = discord.utils.escape_markdown(query.replace("`", "'"))[:120]
             if result.url is None:
-                await interaction.followup.send(f"I could not find a GIF for `{query}`.")
+                await interaction.followup.send(
+                    f"I could not find a GIF for `{safe_query}`.",
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
-            embed = meyaya_embed(f"GIF - {query}", tone="info", icon="🎞️")
+            embed = meyaya_embed(f"GIF - {safe_query}", tone="info", icon="🎞️")
             embed.set_image(url=result.url)
-            await interaction.followup.send(embed=embed)
+            await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
         return app_commands.Command(
             name="gif",
@@ -354,7 +362,9 @@ class InteractionsCog(commands.Cog):
         async def callback(
             ctx: commands.Context[commands.Bot],
             command: str | None = None,
+            *extra: str,
         ) -> None:
+            full_query = " ".join((command, *extra)).strip() if command else None
             bot_mention = ctx.bot.user.mention if ctx.bot.user else "@Meyaya"
             bot = cast(MeyayaBot, ctx.bot)
             guild_id = ctx.guild.id if ctx.guild is not None else None
@@ -364,7 +374,7 @@ class InteractionsCog(commands.Cog):
                 bot_mention=bot_mention,
                 command_prefix=command_prefix,
                 bot=bot,
-                command_name=command,
+                command_name=full_query,
                 illustrated=cast(Any, can_attach_help_art)(ctx.channel, ctx.guild),
             )
             view.message = await ctx.send(

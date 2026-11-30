@@ -165,6 +165,28 @@ class MemberFunCog(commands.Cog):
         if not message.strip() or len(message) > 2000:
             await ctx.send("Provide a message between 1 and 2,000 characters.", ephemeral=True)
             return
+        author = getattr(ctx, "author", None)
+        author_id = getattr(author, "id", None)
+        blacklist = getattr(self.bot, "chat_blacklist", None)
+        if blacklist is not None and author_id is not None and await blacklist.inspect(ctx.guild.id, author_id, message):
+            await ctx.send("That message cannot be posted with impersonate.", ephemeral=True)
+            return
+        is_manager = isinstance(author, discord.Member) and (
+            author.guild_permissions.manage_messages
+            or author.guild_permissions.manage_guild
+            or author.guild_permissions.administrator
+        )
+        if not is_manager:
+            import re as _re
+            if _re.search(r"(?:discord\.gg|discord(?:app)?\.com/invite)/[a-z0-9-]+", message, _re.IGNORECASE):
+                await ctx.send("Server invite links cannot be posted through impersonate.", ephemeral=True)
+                return
+            get_cog = getattr(self.bot, "get_cog", None)
+            moderation: Any = get_cog("ModerationCog") if callable(get_cog) else None
+            msg_obj = getattr(ctx, "message", None)
+            if moderation is not None and msg_obj is not None and await moderation.should_block(msg_obj):
+                await ctx.send("That message is blocked by this server's moderation rules.", ephemeral=True)
+                return
         channel = ctx.channel.parent if isinstance(ctx.channel, discord.Thread) else ctx.channel
         if (
             channel is None

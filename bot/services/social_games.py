@@ -453,7 +453,8 @@ def parse_game_judgement(raw: str, expected_ids: set[str]) -> GameJudgement:
         if DISCORD_MENTION_PATTERN.search(reason):
             raise ValueError("Gemini must not invent Discord mentions.")
         seen.add(submission_id)
-        entries.append(RankedSubmission(submission_id, score, " ".join(reason.split())[:300]))
+        clean_reason = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", " - ", reason)
+        entries.append(RankedSubmission(submission_id, score, " ".join(clean_reason.split())[:300]))
 
     if seen != expected_ids or len(entries) != len(expected_ids):
         raise ValueError("Every submission must appear exactly once.")
@@ -495,13 +496,24 @@ class SocialGameJudge:
             f"these IDs: {sorted(expected_ids)}. Required shape: {schema}"
         )
 
+        from bot.services.ai_guard import multi_step_ai_scope
+
         for attempt in range(2):
-            reply = await self.llm.generate_json(
-                system,
-                prompt if attempt == 0 else correction_prompt,
-                max_output_tokens=900,
-                timeout_seconds=15,
-            )
+            if attempt == 0:
+                reply = await self.llm.generate_json(
+                    system,
+                    prompt,
+                    max_output_tokens=900,
+                    timeout_seconds=25,
+                )
+            else:
+                with multi_step_ai_scope():
+                    reply = await self.llm.generate_json(
+                        system,
+                        correction_prompt,
+                        max_output_tokens=900,
+                        timeout_seconds=25,
+                    )
             if reply is None:
                 continue
             try:

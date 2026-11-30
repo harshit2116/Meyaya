@@ -180,6 +180,7 @@ class RetryRenderView(MeyayaView):
         self._owner_id = owner_id
         self._retry_callback = retry_callback
         self._consumed = False
+        self.message: Any = None
         button: discord.ui.Button[Any] = discord.ui.Button(
             label=label,
             emoji="🔄",
@@ -188,6 +189,13 @@ class RetryRenderView(MeyayaView):
         button.callback = self._on_retry  # type: ignore[method-assign]
         self._button = button
         self.add_item(button)
+
+    async def on_timeout(self) -> None:
+        self._button.disabled = True
+        self.stop()
+        if self.message is not None:
+            with suppress(Exception):
+                await self.message.edit(view=self)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self._owner_id:
@@ -221,6 +229,44 @@ class RetryRenderView(MeyayaView):
             with suppress(Exception):
                 await interaction.response.defer(ephemeral=True)
         await self._retry_callback(interaction)
+
+
+async def ensure_text_permissions(
+    ctx: Any,
+    purpose: str,
+    *,
+    require_attach: bool = True,
+) -> bool:
+    """Return True if Meyaya has needed text/attach permissions, else reply clearly."""
+    guild = getattr(ctx, "guild", None)
+    if guild is None:
+        return True
+    missing = missing_text_permissions(
+        getattr(ctx, "channel", None),
+        getattr(guild, "me", None),
+        require_attach=require_attach,
+    )
+    if not missing:
+        return True
+    ch_name = f"#{getattr(getattr(ctx, 'channel', None), 'name', 'this-channel')}"
+    await ctx.send(
+        format_missing_permissions(missing, ch_name, purpose),
+        ephemeral=True,
+    )
+    return False
+
+
+def upload_limit_for(ctx: Any) -> int:
+    """Return the effective Discord upload limit in bytes for this context."""
+    interaction = getattr(ctx, "interaction", None)
+    limit = getattr(interaction, "filesize_limit", None)
+    if isinstance(limit, int) and limit > 0:
+        return limit
+    guild = getattr(ctx, "guild", None)
+    guild_limit = getattr(guild, "filesize_limit", None)
+    if isinstance(guild_limit, int) and guild_limit > 0:
+        return guild_limit
+    return 10 * 1024 * 1024
 
 
 class RetryContextAdapter:

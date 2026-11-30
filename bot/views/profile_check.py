@@ -48,6 +48,7 @@ class ProfileCheckOpinionView(MeyayaView):
         self._banner_bytes = banner_bytes
         self._used = False
         self._lock = asyncio.Lock()
+        self.message: Any = None
 
         self.opinion_button: discord.ui.Button[Any] = discord.ui.Button(
             label="Meyaya's Opinion",
@@ -255,3 +256,9 @@ class ProfileCheckOpinionView(MeyayaView):
         self._clear_assets()
         self.opinion_button.disabled = True
         self.stop()
+        message = getattr(self, "message", None)
+        if message is not None:
+            try:
+                await message.edit(view=self)
+            except Exception:
+                pass

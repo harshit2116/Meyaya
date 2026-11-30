@@ -30,6 +30,7 @@ from bot.utils.render_status import (
     RenderStatus,
     RetryContextAdapter,
     RetryRenderView,
+    ensure_text_permissions,
     format_missing_permissions,
     missing_voice_permissions,
 )
@@ -500,6 +501,8 @@ class VoiceLiveCog(commands.Cog):
         if ctx.guild is None:
             await ctx.send("This command can only be used in a server.", ephemeral=True)
             return
+        if not await ensure_text_permissions(ctx, "post the voice clip"):
+            return
         clean = " ".join(text.split()).strip()
         if not style and clean:
             if "|" in clean:
@@ -523,14 +526,19 @@ class VoiceLiveCog(commands.Cog):
                 ephemeral=True,
             )
             return
+        blacklist = getattr(self.bot, "chat_blacklist", None)
+        if blacklist is not None and await blacklist.inspect(ctx.guild.id, ctx.author.id, clean):
+            await acknowledge_silently(ctx)
+            return
         key = (ctx.guild.id, ctx.author.id)
         now = time.monotonic()
         remaining = VOICECLIP_COOLDOWN_SECONDS - (
             now - self._voiceclip_cooldowns.get(key, float("-inf"))
         )
         if remaining > 0:
+            ready_ts = int(time.time() + remaining) + 1
             await ctx.send(
-                f"Give my voice a breather - try again in {int(remaining) + 1}s.",
+                f"Give my voice a breather - ready again <t:{ready_ts}:R>.",
                 ephemeral=True,
             )
             return
@@ -545,47 +553,48 @@ class VoiceLiveCog(commands.Cog):
         voice_name = self._voice_for_guild(ctx.guild.id)
         await ctx.defer()
         guard = getattr(self.bot, "ai_guard", None)
-        try:
-            if guard is not None:
-                async with guard.request():
+        async with RenderStatus(ctx, "🎙️ Recording Meyaya's voice clip..."):
+            try:
+                if guard is not None:
+                    async with guard.request():
+                        wav = await tts.synthesize(
+                            clean,
+                            voice_name=voice_name,
+                            style=style,
+                        )
+                else:
                     wav = await tts.synthesize(
                         clean,
                         voice_name=voice_name,
                         style=style,
                     )
-            else:
-                wav = await tts.synthesize(
-                    clean,
-                    voice_name=voice_name,
-                    style=style,
+            except AILimitReached as exc:
+                await ctx.send(str(exc), ephemeral=True)
+                return
+            if not wav:
+                await ctx.send(
+                    "I couldn't record that voice clip right now. Try again shortly.",
+                    ephemeral=True,
                 )
-        except AILimitReached as exc:
-            await ctx.send(str(exc), ephemeral=True)
-            return
-        if not wav:
-            await ctx.send(
-                "I couldn't record that voice clip right now. Try again shortly.",
-                ephemeral=True,
+                return
+            if len(self._voiceclip_cooldowns) >= 2048 and key not in self._voiceclip_cooldowns:
+                self._voiceclip_cooldowns.pop(next(iter(self._voiceclip_cooldowns)))
+            self._voiceclip_cooldowns[key] = time.monotonic()
+            audio_bytes, filename = await encode_discord_audio(
+                wav,
+                ffmpeg_executable=getattr(self.bot.settings, "ffmpeg_executable", "ffmpeg"),
             )
-            return
-        if len(self._voiceclip_cooldowns) >= 2048 and key not in self._voiceclip_cooldowns:
-            self._voiceclip_cooldowns.pop(next(iter(self._voiceclip_cooldowns)))
-        self._voiceclip_cooldowns[key] = time.monotonic()
-        audio_bytes, filename = await encode_discord_audio(
-            wav,
-            ffmpeg_executable=getattr(self.bot.settings, "ffmpeg_executable", "ffmpeg"),
-        )
-        remember_command_result(
-            ctx,
-            spoken_text=clean,
-            style=style or "default",
-            voice=voice_name,
-        )
-        await send_native_file(
-            ctx,
-            file=discord.File(BytesIO(audio_bytes), filename=filename),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+            remember_command_result(
+                ctx,
+                spoken_text=clean,
+                style=style or "default",
+                voice=voice_name,
+            )
+            await send_native_file(
+                ctx,
+                file=discord.File(BytesIO(audio_bytes), filename=filename),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
     async def _run_sing(
         self,
@@ -696,6 +705,10 @@ class VoiceLiveCog(commands.Cog):
         if not getattr(getattr(self.bot, "settings", None), "ai_enabled", True):
             await ctx.send("Meyaya's AI features are temporarily paused.", ephemeral=True)
             return
+        blacklist = getattr(self.bot, "chat_blacklist", None)
+        if blacklist is not None and await blacklist.inspect(ctx.guild.id, ctx.author.id, raw_prompt):
+            await acknowledge_silently(ctx)
+            return
         build_tts = getattr(self.bot, "build_tts_service", None)
         tts = build_tts() if callable(build_tts) else None
         if tts is None or not tts.enabled:
@@ -776,7 +789,6 @@ class VoiceLiveCog(commands.Cog):
                     has_backing_track=result.has_backing_track,
                     channel_name=channel.name,
                 )
-                await status.update(f"🎙️ Song ready - stepping into **{channel.name}** to perform!")
                 await status.finish()
 
             await self._play_song_in_vc(
@@ -910,13 +922,14 @@ class VoiceLiveCog(commands.Cog):
             except Exception:
                 pass
             source.cleanup()
-            if vc.is_connected() and guild_id not in self._sessions and guild_id not in self._bgm_sessions:
-                try:
-                    await vc.disconnect(force=True)
-                except Exception:
-                    logger.debug("VC sing disconnect failed guild=%s", guild_id, exc_info=True)
-            if acquired_voice and guard is not None:
-                guard.end_voice(guild_id)
+            async with self._lifecycle_lock(guild_id):
+                if vc.is_connected() and guild_id not in self._sessions and guild_id not in self._bgm_sessions:
+                    try:
+                        await vc.disconnect(force=True)
+                    except Exception:
+                        logger.debug("VC sing disconnect failed guild=%s", guild_id, exc_info=True)
+                if acquired_voice and guard is not None:
+                    guard.end_voice(guild_id)
 
     @commands.hybrid_command(  # type: ignore[arg-type]
         name="bgm",
@@ -955,6 +968,10 @@ class VoiceLiveCog(commands.Cog):
 
         if not getattr(getattr(self.bot, "settings", None), "ai_enabled", True):
             await ctx.send("Meyaya's AI features are temporarily paused.", ephemeral=True)
+            return
+        blacklist = getattr(self.bot, "chat_blacklist", None)
+        if blacklist is not None and await blacklist.inspect(ctx.guild.id, ctx.author.id, clean_mood):
+            await acknowledge_silently(ctx)
             return
         if ctx.author.voice is None or ctx.author.voice.channel is None:
             await ctx.send("Join a voice channel first to start ambient music.", ephemeral=True)
@@ -1019,7 +1036,12 @@ class VoiceLiveCog(commands.Cog):
             except Exception:
                 if guard is not None:
                     guard.end_voice(ctx.guild.id)
-                raise
+                logger.exception("Failed connecting to VC for BGM guild=%s", ctx.guild.id)
+                await ctx.send(
+                    "I couldn't connect to your voice channel right now. Check Connect permissions and try again.",
+                    ephemeral=True,
+                )
+                return
             play_source = PcmStreamAudioSource()
             if not vc.is_playing():
                 vc.play(
@@ -1030,16 +1052,17 @@ class VoiceLiveCog(commands.Cog):
             guild_id = ctx.guild.id
 
             async def _cleanup() -> None:
-                entry = self._bgm_sessions.get(guild_id)
-                if entry is not None and entry[0] is music:
-                    self._bgm_sessions.pop(guild_id, None)
-                    if guard is not None:
-                        guard.end_voice(guild_id)
-                    if vc.is_connected():
-                        try:
-                            await vc.disconnect(force=True)
-                        except Exception:
-                            logger.debug("BGM cleanup disconnect failed guild=%s", guild_id, exc_info=True)
+                async with self._lifecycle_lock(guild_id):
+                    entry = self._bgm_sessions.get(guild_id)
+                    if entry is not None and entry[0] is music:
+                        self._bgm_sessions.pop(guild_id, None)
+                        if guard is not None:
+                            guard.end_voice(guild_id)
+                        if vc.is_connected():
+                            try:
+                                await vc.disconnect(force=True)
+                            except Exception:
+                                logger.debug("BGM cleanup disconnect failed guild=%s", guild_id, exc_info=True)
 
             music = LyriaMusicSession(
                 api_key=self.bot.settings.gemini_api_key,

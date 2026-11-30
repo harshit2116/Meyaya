@@ -90,7 +90,7 @@ class LocalBackend:
                         if cursor == after:
                             return
                         after = cursor
-                for gid, name in names.items():
+                for gid in names:
                     await remember_identity(self.db_session, rest_server_info(dict(self._guild_metadata[gid], id=str(gid))))
                 self._guild_names = names
                 self._guild_metadata = {gid: self._guild_metadata[gid] for gid in names}
@@ -277,7 +277,7 @@ class LocalDashboard(Dashboard):
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         if guild_id not in self.bot.guilds_by_id:
             raise web.HTTPNotFound(text='Server not found')
         return web.json_response(await self.bot.server_details(guild_id))
@@ -294,7 +294,7 @@ class LocalDashboard(Dashboard):
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         if guild_id not in self.bot.guilds_by_id:
             raise web.HTTPNotFound(text='Server not found')
         details = await self.bot.server_details(guild_id, summary=True)

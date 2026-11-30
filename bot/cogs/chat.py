@@ -908,6 +908,16 @@ class ChatCog(commands.Cog):
                 http_session=getattr(self.bot, "http_session", None),
             )
 
+        source_messages = [entry.message for entry in batch] if batch else [message]
+        replied_source = getattr(reply_context, "source_message", None)
+        image_task = asyncio.create_task(
+            extract_chat_images(
+                source_messages,
+                replied_message=replied_source,
+                http_session=getattr(self.bot, "http_session", None),
+            )
+        )
+
         (
             context_lines,
             memory_lines,
@@ -923,6 +933,7 @@ class ChatCog(commands.Cog):
             self._context_reads.read('channel', lambda: self._recent_proactive_messages(message, allow_fetch=False)),
             load_live_web(),
         )
+        chat_images = await image_task
         if live_web_facts:
             context_lines.append(
                 "LIVE WEB FACTS (fetched from live web search for this question - use these "
@@ -958,13 +969,6 @@ class ChatCog(commands.Cog):
         context_lines.append(preference_context(memory_lines, user_text))
         context_lines.append(focus_context(history))
 
-        source_messages = [entry.message for entry in batch] if batch else [message]
-        replied_source = getattr(reply_context, "source_message", None)
-        chat_images = await extract_chat_images(
-            source_messages,
-            replied_message=replied_source,
-            http_session=getattr(self.bot, "http_session", None),
-        )
         if chat_images:
             context_lines.append(
                 "ATTACHED IMAGES: You can directly see the attached image(s) for this turn "
@@ -2224,6 +2228,9 @@ class ChatCog(commands.Cog):
                 records = await embeddings.rerank_lore(query, records, limit=12)
             except Exception:
                 logger.debug("Semantic lore rerank skipped", exc_info=True)
+                records = records[:12]
+        else:
+            records = records[:12]
         return [
             self._format_lore(record)
             for record in records

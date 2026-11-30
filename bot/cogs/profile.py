@@ -19,8 +19,10 @@ from bot.services.profile_aesthetic import ProfileVisual
 from bot.services.profile_header import ProfileHeaderRenderer
 from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService, ProfileSummary
+from contextlib import suppress
 from bot.utils.embeds import build_profile_embed
 from bot.utils.profile_v2 import build_profile_card
+from bot.utils.render_status import ensure_text_permissions
 
 
 class ProfileReviewView(discord.ui.LayoutView):
@@ -38,6 +40,8 @@ class ProfileReviewView(discord.ui.LayoutView):
         self.bot = bot
         self.target = target
         self.review_renderer = review_renderer
+        self.message: Any = None
+        self._rendering = False
         # Retain only compact display data, not downloaded member image bytes.
         self.details = build_profile_embed(target, cast(Any, summary), visual)
         card = build_profile_card(target, summary, visual)
@@ -49,24 +53,71 @@ class ProfileReviewView(discord.ui.LayoutView):
             label="More details", emoji="📋", style=discord.ButtonStyle.secondary
         )
         details.callback = self.more_details  # type: ignore[method-assign]
+        self._buttons = (review, details)
         card.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
         card.add_item(discord.ui.ActionRow(review, details))
         self.add_item(card)
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        blacklist = getattr(self.bot, "chat_blacklist", None)
+        if blacklist and blacklist.is_command_blocked(interaction.guild_id, interaction.user.id):
+            await interaction.response.send_message(
+                "Meyaya commands are restricted for you here.", ephemeral=True
+            )
+            return False
+        if interaction.guild_id is not None and not getattr(
+            self.bot, "feature_enabled", lambda *_: True
+        )(interaction.guild_id, "Profile Studio"):
+            await interaction.response.send_message(
+                "Profile Studio is turned off in this server.", ephemeral=True
+            )
+            return False
+        return True
+
     async def visual_review(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        visual = await self.bot.build_profile_aesthetic_service().inspect(self.target)
-        _, rendered, extension = await self.review_renderer.render(visual)
-        await interaction.followup.send(
-            file=discord.File(BytesIO(rendered), filename=f"meyaya-profile-check.{extension}"),
-            ephemeral=True,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        if self._rendering:
+            await interaction.response.send_message(
+                "Still rendering that visual review - give it a second!", ephemeral=True
+            )
+            return
+        self._rendering = True
+        try:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            visual = await self.bot.build_profile_aesthetic_service().inspect(self.target)
+            guild = getattr(interaction, "guild", None)
+            upload_limit = getattr(guild, "filesize_limit", None)
+            if isinstance(upload_limit, int) and upload_limit > 0:
+                _, rendered, extension = await self.review_renderer.render(
+                    visual, max_bytes=upload_limit
+                )
+            else:
+                _, rendered, extension = await self.review_renderer.render(visual)
+            await interaction.followup.send(
+                file=discord.File(BytesIO(rendered), filename=f"meyaya-profile-check.{extension}"),
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except Exception:
+            with suppress(discord.HTTPException):
+                await interaction.followup.send(
+                    "Could not render the visual review right now. Try `/profilecheck` directly!",
+                    ephemeral=True,
+                )
+        finally:
+            self._rendering = False
 
     async def more_details(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_message(
             embed=self.details, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )
+
+    async def on_timeout(self) -> None:
+        for button in self._buttons:
+            button.disabled = True
+        self.stop()
+        if self.message is not None:
+            with suppress(Exception):
+                await self.message.edit(view=self)
 
 
 class ProfileCog(commands.Cog):
@@ -150,6 +201,7 @@ class ProfileCog(commands.Cog):
         name="profile",
         description="See a member's profile, relationships, activity, and Meyaya bond.",
     )
+    @commands.guild_only()
     @app_commands.describe(member="Member to inspect; defaults to you")
     async def profile(
         self,
@@ -158,6 +210,8 @@ class ProfileCog(commands.Cog):
     ) -> None:
         if ctx.guild is None:
             await ctx.send("This command only works inside a server.", ephemeral=True)
+            return
+        if not await ensure_text_permissions(ctx, "send the profile card"):
             return
         if ctx.interaction is not None:
             await ctx.defer()
@@ -178,9 +232,10 @@ class ProfileCog(commands.Cog):
             await asyncio.gather(visual_task, return_exceptions=True)
             raise
         header = await self._header_renderer.render(visual, summary.titles)
-        await ctx.send(
+        view = ProfileReviewView(self.bot, target, summary, visual, self._review_renderer)
+        view.message = await ctx.send(
             file=discord.File(BytesIO(header), filename="meyaya-profile.png"),
-            view=ProfileReviewView(self.bot, target, summary, visual, self._review_renderer),
+            view=view,
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

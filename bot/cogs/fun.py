@@ -6,6 +6,7 @@ from datetime import date
 import asyncio
 import logging
 import json
+import re
 from io import BytesIO
 from pathlib import Path
 from random import Random
@@ -45,6 +46,7 @@ from bot.utils.render_status import (
     RenderStatus,
     RetryContextAdapter,
     RetryRenderView,
+    ensure_text_permissions,
     format_missing_permissions,
     missing_text_permissions,
 )
@@ -275,12 +277,16 @@ class FunCog(commands.Cog):
         self, ctx: commands.Context[Any], *, post: str, comment: str | None = None
     ) -> None:
         assert ctx.guild is not None
+        if not await ensure_text_permissions(ctx, "post the Reddit thread card"):
+            return
         # Keep the existing prefix pipe and slash field as optional AI direction.
         if comment is None and "|" in post:
             post, comment = post.split("|", 1)
         post = self._clean_input(cast(Any, display_mentions)(ctx, post))
         if not post:
-            await ctx.send("Give me a post first: `uwu reddit your post here`.")
+            prefix_fn = getattr(self.bot, "prefix_for_guild", None)
+            prefix = prefix_fn(ctx.guild.id) if callable(prefix_fn) else "uwu"
+            await ctx.send(f"Give me a post first: `{prefix} reddit your post here`.")
             return
         hint = " ".join(cast(Any, display_mentions)(ctx, comment or "").split())[:240]
         await ctx.defer()
@@ -349,13 +355,17 @@ class FunCog(commands.Cog):
         prompt = json.dumps({"post": post, "author": ctx.author.name,
                              "server": ctx.guild.name, "direction": hint}, ensure_ascii=False)
         try:
-            reply = await llm.generate(system, prompt, max_output_tokens=300, timeout_seconds=8)
-            text = getattr(reply, "text", "") or ""
-            # Providers may wrap valid JSON in a code fence despite instructions.
-            start, end = text.find("{"), text.rfind("}")
-            if start < 0 or end < start or len(text) > 10000:
-                return fallback
-            pair = json.loads(text[start:end+1])
+            pair: Any = None
+            if callable(getattr(llm, "generate_json", None)):
+                candidate = await llm.generate_json(system, prompt, max_output_tokens=300, timeout_seconds=8)
+                if isinstance(candidate, dict):
+                    pair = candidate
+            if pair is None and callable(getattr(llm, "generate", None)):
+                reply = await llm.generate(system, prompt, max_output_tokens=300, timeout_seconds=8)
+                text = getattr(reply, "text", "") or ""
+                start, end = text.find("{"), text.rfind("}")
+                if start >= 0 and end >= start and len(text) <= 10000:
+                    pair = json.loads(text[start : end + 1])
             if not isinstance(pair, dict):
                 return fallback
             values = []
@@ -363,7 +373,7 @@ class FunCog(commands.Cog):
                 value = pair.get(key)
                 if not isinstance(value, str) or not value.strip():
                     return fallback
-                value = " ".join(value.split()).replace("\u2014", " - ")[:400]
+                value = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", " - ", " ".join(value.split()))[:400]
                 if "all out of energy for now" in value.casefold():
                     return fallback
                 values.append(value)
@@ -422,22 +432,25 @@ class FunCog(commands.Cog):
     async def duck(
         self, ctx: commands.Context[Any], member: discord.Member | None = None
     ) -> None:
+        if getattr(ctx, "guild", None) is not None and not await ensure_text_permissions(ctx, "post the duck GIF"):
+            return
         target = member or ctx.author
         await ctx.defer()
-        async with self.duck_slots:
-            avatar = await self._card_avatar(target)
-            from bot.services.duck_card import render_duck
-            gif: bytes = await cast(Any, animation_work)(render_duck, target.display_name, avatar)
-        embed = discord.Embed()
-        embed.set_image(url="attachment://duck.gif")
-        from bot.services.duck_card import duck_message
-        cast(Any, remember_command_result)(
-            ctx, target_id=target.id, target_name=target.display_name,
-            ending=cast(Any, duck_message)(target.display_name),
-            method="The requested member, or the invoker by default, is placed in a playful animation.",
-        )
-        await ctx.send(embed=embed, file=discord.File(BytesIO(gif), filename="duck.gif"),
-                       allowed_mentions=discord.AllowedMentions.none())
+        async with RenderStatus(ctx, f"🦆 Sending **{target.display_name}** into the depths..."):
+            async with self.duck_slots:
+                avatar = await self._card_avatar(target)
+                from bot.services.duck_card import render_duck
+                gif: bytes = await cast(Any, animation_work)(render_duck, target.display_name, avatar)
+            embed = discord.Embed()
+            embed.set_image(url="attachment://duck.gif")
+            from bot.services.duck_card import duck_message
+            cast(Any, remember_command_result)(
+                ctx, target_id=target.id, target_name=target.display_name,
+                ending=cast(Any, duck_message)(target.display_name),
+                method="The requested member, or the invoker by default, is placed in a playful animation.",
+            )
+            await ctx.send(embed=embed, file=discord.File(BytesIO(gif), filename="duck.gif"),
+                           allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(  # type: ignore[arg-type]
         cls=RandomShipCommand,
@@ -721,13 +734,13 @@ class FunCog(commands.Cog):
             )
             return
 
+        await ctx.defer()
         chosen = await self._collect_party_members(
             ctx,
             explicit_members,
             max_members=6,
             autofill_limit=5,
         )
-        await ctx.defer()
 
         async def _retry(interaction: discord.Interaction) -> None:
             retry_ctx = RetryContextAdapter(self.bot, interaction, command=self.disco)
@@ -749,14 +762,14 @@ class FunCog(commands.Cog):
             try:
                 video_bytes = await self._disco_renderer.render(dancers, max_bytes=upload_limit)
             except DiscoBusyError as exc:
-                await ctx.send(
+                retry_view.message = await ctx.send(
                     f"⏳ {exc}",
                     view=retry_view,
                     ephemeral=True,
                 )
                 return
             if not video_bytes:
-                await ctx.send(
+                retry_view.message = await ctx.send(
                     "⚠️ The disco video timed out or hit a snag - click **Retry** to spin it again!",
                     view=retry_view,
                     ephemeral=True,
@@ -827,6 +840,7 @@ class FunCog(commands.Cog):
             )
             return
 
+        await ctx.defer()
         chosen = await self._collect_party_members(
             ctx,
             explicit_members,
@@ -834,7 +848,6 @@ class FunCog(commands.Cog):
             autofill_limit=6,
             fill_remaining=True,
         )
-        await ctx.defer()
 
         async def _retry(interaction: discord.Interaction) -> None:
             retry_ctx = RetryContextAdapter(self.bot, interaction, command=self.samba)
@@ -860,14 +873,14 @@ class FunCog(commands.Cog):
                     dancers, max_bytes=upload_limit
                 )
             except DiscoBusyError as exc:
-                await ctx.send(
+                retry_view.message = await ctx.send(
                     f"⏳ {exc}",
                     view=retry_view,
                     ephemeral=True,
                 )
                 return
             if not video_bytes:
-                await ctx.send(
+                retry_view.message = await ctx.send(
                     "⚠️ The Solo Samba video timed out or hit a snag - click **Retry** to try again!",
                     view=retry_view,
                     ephemeral=True,

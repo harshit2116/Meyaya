@@ -55,7 +55,7 @@ BEAT_HZ = 147.0 / 60.0  # Synced to the 0:43-1:00 Uma Samba chorus drop.
 
 MAX_DANCERS = 6
 MAX_AVATAR_BYTES = 6 * 1024 * 1024
-MAX_IMAGE_PIXELS = 16_000_000
+MAX_IMAGE_PIXELS = 4_000_000
 RENDER_TIMEOUT_SECONDS = 45.0
 AVATAR_FETCH_TIMEOUT = 5.0
 
@@ -469,6 +469,7 @@ def _render_video_frames_sync(
     dancers: list[DiscoDancer],
     audio_path: Path | None,
     ffmpeg_bin: str,
+    deadline: float | None = None,
 ) -> bytes | None:
     """Render all 340 frames with true 3D Z-sorted PFP chaos and encode 720p MP4 via ffmpeg."""
     variants = _load_stage_variants(str(stage_path))
@@ -570,11 +571,14 @@ def _render_video_frames_sync(
 
         import subprocess
 
+        proc: subprocess.Popen[bytes] | None = None
         with err_path.open("wb") as err_file:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err_file)
-            assert proc.stdin is not None
             try:
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err_file)
+                assert proc.stdin is not None
                 for frame_idx in range(TOTAL_FRAMES):
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("Disco frame loop exceeded render deadline")
                     t = frame_idx / VIDEO_FPS
                     beat = t * BEAT_HZ
                     beat_pulse = math.pow(abs(math.sin(math.pi * beat)), 2.4)
@@ -670,18 +674,22 @@ def _render_video_frames_sync(
 
                 proc.stdin.close()
                 proc.wait(timeout=20)
-            except Exception:
-                with suppress(OSError):
-                    proc.kill()
-                with suppress(OSError, subprocess.TimeoutExpired):
-                    proc.wait(timeout=2)
+            except BaseException:
+                if proc is not None:
+                    with suppress(OSError):
+                        proc.kill()
+                    with suppress(OSError, subprocess.TimeoutExpired):
+                        proc.wait(timeout=2)
                 raise
-        if proc.returncode == 0 and out_path.exists():
+        if proc is not None and proc.returncode == 0 and out_path.exists():
             data = out_path.read_bytes()
             if data:
                 return data
         if err_path.exists() and err_path.stat().st_size > 0:
-            logger.warning("Disco ffmpeg render failed code=%s", proc.returncode)
+            logger.warning(
+                "Disco ffmpeg render failed code=%s",
+                proc.returncode if proc is not None else None,
+            )
     return None
 
 
@@ -728,6 +736,7 @@ class DiscoPartyRenderer:
                         list(dancers)[: MAX_DANCERS + 1],
                         self.audio_path,
                         ffmpeg_bin,
+                        started + RENDER_TIMEOUT_SECONDS,
                     ),
                     timeout=RENDER_TIMEOUT_SECONDS,
                 )

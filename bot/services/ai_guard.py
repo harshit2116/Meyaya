@@ -92,9 +92,6 @@ class AIGuard:
                 async with self.condition:
                     self.active -= 1
                     self.condition.notify(1)
-            else:
-                async with self.condition:
-                    self.condition.notify(1)
 
     async def start_voice(self, guild_id: int) -> None:
         async with self.voice_lock:
@@ -130,10 +127,12 @@ def guarded[F: Callable[..., Any]](method: F) -> F:
             )
             if size > settings.ai_max_input_chars:
                 raise AILimitReached("That request is too long. Please shorten it.")
+            default_tokens = 1800 if method.__name__ == "grounded_generate" else 400
             kwargs["max_output_tokens"] = min(
-                kwargs.get("max_output_tokens") or 400, settings.ai_max_output_tokens
+                kwargs.get("max_output_tokens") or default_tokens, settings.ai_max_output_tokens
             )
-            kwargs["timeout_seconds"] = min(kwargs.get("timeout_seconds") or 20, 45)
+            default_timeout = 45 if method.__name__ == "grounded_generate" else 20
+            kwargs["timeout_seconds"] = min(kwargs.get("timeout_seconds") or default_timeout, 45)
             async with self.guard.request():
                 return await method(self, system_instruction, user_message, *args, **kwargs)
         except AILimitReached as error:

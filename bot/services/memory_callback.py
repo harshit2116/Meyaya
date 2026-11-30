@@ -85,9 +85,16 @@ class MemoryCallbackGate:
                 continue
             try:
                 if self.redis is not None:
-                    if not await self.redis.set(member, 'pending', nx=True, ex=CLAIM_SECONDS):
-                        return None
+                    # Claim the fact key BEFORE the member lock so an already-cooled-down
+                    # candidate never consumes the member's 120s lock and blocks candidate #2.
                     if not await self.redis.set(key, 'pending', nx=True, ex=CLAIM_SECONDS):
+                        continue
+                    if not await self.redis.set(member, 'pending', nx=True, ex=CLAIM_SECONDS):
+                        try:
+                            if hasattr(self.redis, 'delete'):
+                                await self.redis.delete(key)
+                        except Exception:
+                            pass
                         return None
             except Exception:
                 return None
@@ -101,10 +108,18 @@ class MemoryCallbackGate:
             if not line.startswith(PREFIX):
                 continue
             data = json.loads(line[len(PREFIX):])
-            for key, ttl in ((data['member'], MEMBER_COOLDOWN), (data['key'], FACT_COOLDOWN)):
+            pairs = ((data['member'], MEMBER_COOLDOWN), (data['key'], FACT_COOLDOWN))
+            for key, ttl in pairs:
                 self._remember(key, ttl)
-                if self.redis is not None:
-                    try:
-                        await self.redis.set(key, '1', ex=ttl)
-                    except Exception:
-                        pass  # Local suppression remains; chat delivery already succeeded.
+            if self.redis is not None:
+                try:
+                    if hasattr(self.redis, 'pipeline'):
+                        async with self.redis.pipeline(transaction=False) as pipe:
+                            for key, ttl in pairs:
+                                pipe.set(key, '1', ex=ttl)
+                            await pipe.execute()
+                    else:
+                        for key, ttl in pairs:
+                            await self.redis.set(key, '1', ex=ttl)
+                except Exception:
+                    pass  # Local suppression remains; chat delivery already succeeded.

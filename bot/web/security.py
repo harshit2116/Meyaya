@@ -82,6 +82,37 @@ class DashboardSecurity:
         except ValueError:
             raise web.HTTPForbidden(text="Dashboard origin or secure transport rejected") from None
 
+    def client_key(self, request: web.Request) -> str:
+        """Return client IP key for throttling, respecting verified trusted reverse proxies."""
+        remote_ip = request.remote or ""
+        origin = self.origin()
+        is_remote = origin is not None and origin.hostname not in LOCAL_HOSTS
+        if not is_remote:
+            return remote_ip
+        try:
+            peer = ip_address(remote_ip)
+        except ValueError:
+            return remote_ip
+        proxies = self.proxies()
+        if not any(peer in network for network in proxies):
+            return remote_ip
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            try:
+                return str(ip_address(real_ip))
+            except ValueError:
+                pass
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            for hop in reversed([part.strip() for part in forwarded.split(",") if part.strip()]):
+                try:
+                    hop_ip = ip_address(hop)
+                except ValueError:
+                    continue
+                if not any(hop_ip in network for network in proxies):
+                    return str(hop_ip)
+        return remote_ip
+
     def throttle(self, peer: str) -> None:
         now = time.monotonic()
         self.attempts = {key: events for key, events in self.attempts.items() if events and now - events[-1] < 60}

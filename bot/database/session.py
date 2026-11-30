@@ -66,7 +66,7 @@ def build_async_engine(database_url: str) -> AsyncEngine:
 
     url, connect_args = postgres_url(database_url, asynchronous=True)
     engine = create_async_engine(
-        url, pool_pre_ping=True, pool_size=2, max_overflow=1, connect_args=connect_args
+        url, pool_pre_ping=True, pool_size=4, max_overflow=4, connect_args=connect_args
     )
     _install_recent_dungeon_ping(engine)
     @event.listens_for(engine.sync_engine, "handle_error")

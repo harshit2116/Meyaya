@@ -203,6 +203,23 @@ class CourtStatementModal(discord.ui.Modal):
         await _send_next_stage(self.public_message, case, next_view)
 
 
+async def _check_court_access(bot: Any, interaction: discord.Interaction) -> bool:
+    blacklist = getattr(bot, "chat_blacklist", None)
+    if blacklist and blacklist.is_command_blocked(interaction.guild_id, interaction.user.id):
+        await interaction.response.send_message(
+            "Meyaya commands are restricted for you here.", ephemeral=True
+        )
+        return False
+    if interaction.guild_id is not None and not getattr(bot, "feature_enabled", lambda *_: True)(
+        interaction.guild_id, "Meyaya Court"
+    ):
+        await interaction.response.send_message(
+            "Meyaya Court is turned off in this server.", ephemeral=True
+        )
+        return False
+    return True
+
+
 class CourtInvitationView(MeyayaView):
     def __init__(
         self, *, bot: MeyayaBot, case_id: int, defendant_id: int, judge_callback: CourtJudgeCallback
@@ -213,6 +230,9 @@ class CourtInvitationView(MeyayaView):
         self.defendant_id = defendant_id
         self.judge_callback = judge_callback
         self.message: discord.Message | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _check_court_access(self.bot, interaction)
 
     @discord.ui.button(label="Accept case", emoji="⚖️", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, _: discord.ui.Button[Any]) -> None:
@@ -295,6 +315,9 @@ class CourtCollectionView(MeyayaView):
         self.judge_callback = judge_callback
         self.message: discord.Message | None = None
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _check_court_access(self.bot, interaction)
+
     async def _open_modal(self, interaction: discord.Interaction, statement_type: str) -> None:
         if interaction.message is None:
             await interaction.response.send_message(
@@ -358,6 +381,9 @@ class CourtClarificationView(MeyayaView):
         self.case_id = case_id
         self.judge_callback = judge_callback
         self.message: discord.Message | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _check_court_access(self.bot, interaction)
 
     @discord.ui.button(label="Answer follow-up", emoji="💬", style=discord.ButtonStyle.primary)
     async def answer(self, interaction: discord.Interaction, _: discord.ui.Button[Any]) -> None:

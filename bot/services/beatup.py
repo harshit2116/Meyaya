@@ -71,6 +71,7 @@ def _render_beatup_gif_sync(
     tracks_path: Path,
     dancers: list[DiscoDancer],
     ffmpeg_bin: str,
+    deadline: float | None = None,
 ) -> bytes | None:
     """Decode base clip, paste face-tracked PFP stickers, and encode a 2-pass high-quality GIF."""
     tracks = _load_beatup_tracks(str(tracks_path))
@@ -153,13 +154,17 @@ def _render_beatup_gif_sync(
             str(out_path),
         ]
 
+        dec_proc: subprocess.Popen[bytes] | None = None
+        enc_proc: subprocess.Popen[bytes] | None = None
         with dec_err.open("wb") as dec_err_f, enc_err.open("wb") as enc_err_f:
-            dec_proc = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=dec_err_f)
-            enc_proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=enc_err_f)
-            assert dec_proc.stdout is not None
-            assert enc_proc.stdin is not None
             try:
+                dec_proc = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=dec_err_f)
+                enc_proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=enc_err_f)
+                assert dec_proc.stdout is not None
+                assert enc_proc.stdin is not None
                 for frame_idx in range(total_frames):
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("Beatup GIF frame loop exceeded render deadline")
                     raw = _read_exact(dec_proc.stdout, frame_bytes_len)
                     if len(raw) < frame_bytes_len:
                         break
@@ -178,22 +183,24 @@ def _render_beatup_gif_sync(
                 dec_proc.stdout.close()
                 dec_proc.wait(timeout=10)
                 enc_proc.wait(timeout=20)
-            except Exception:
+            except BaseException:
                 for proc in (dec_proc, enc_proc):
+                    if proc is None:
+                        continue
                     with suppress(OSError):
                         proc.kill()
                     with suppress(OSError, subprocess.TimeoutExpired):
                         proc.wait(timeout=2)
                 raise
 
-        if enc_proc.returncode == 0 and out_path.exists():
+        if enc_proc is not None and enc_proc.returncode == 0 and out_path.exists():
             data = out_path.read_bytes()
             if data:
                 return data
         logger.warning(
             "Beatup GIF ffmpeg failed dec_rc=%s enc_rc=%s",
-            dec_proc.returncode,
-            enc_proc.returncode,
+            dec_proc.returncode if dec_proc is not None else None,
+            enc_proc.returncode if enc_proc is not None else None,
         )
     return None
 
@@ -248,6 +255,7 @@ class BeatupRenderer:
                         tracks_path,
                         list(dancers),
                         ffmpeg_bin,
+                        started + RENDER_TIMEOUT_SECONDS,
                     ),
                     timeout=RENDER_TIMEOUT_SECONDS,
                 )

@@ -435,7 +435,9 @@ class GeminiService(LLMProvider):
 
         for attempt in range(1, MAX_REQUEST_ATTEMPTS + 1):
             if not await self._attempt_slot():
-                return None, 429, None
+                # Local RPM pacing busy is not an upstream HTTP 429; let router fail over
+                # without triggering a 5-minute global grounding blackout.
+                return None, None, None
             try:
                 async with self.http_session.post(
                     url,
@@ -463,9 +465,14 @@ class GeminiService(LLMProvider):
                         )
                         return None, response.status, retry_after
                     if response.status in RETRYABLE_STATUS_CODES and attempt < MAX_REQUEST_ATTEMPTS:
+                        if self.quota is not None and getattr(self.quota, "rpm", 15) <= 10:
+                            self._transient_failure()
+                            return None, response.status, retry_after
                         await asyncio.sleep(0.5 * attempt)
                         continue
                     if response.status != 200:
+                        if response.status in RETRYABLE_STATUS_CODES:
+                            self._transient_failure()
                         logger.error(
                             "Gemini %s grounded request failed status=%s detail=%s",
                             endpoint_name,
@@ -482,6 +489,9 @@ class GeminiService(LLMProvider):
             except (aiohttp.ClientError, TimeoutError) as exc:
                 _failure.set(('transport', type(exc).__name__))
                 request_failure(type(exc).__name__, attempt=attempt)
+                if isinstance(exc, TimeoutError):
+                    self._transient_failure()
+                    return None, None, None
                 if attempt < MAX_REQUEST_ATTEMPTS:
                     logger.warning(
                         "Gemini %s grounded request errored; retrying attempt=%s error=%s",
@@ -496,6 +506,7 @@ class GeminiService(LLMProvider):
                     endpoint_name,
                     type(exc).__name__,
                 )
+                self._transient_failure()
                 return None, None, None
         return None, None, None
 

@@ -411,18 +411,36 @@ class MeyayaBot(commands.Bot):
         elif isinstance(original, commands.CommandOnCooldown):
             message = f"That command needs a tiny break. Try again in {original.retry_after:.1f}s."
         elif isinstance(original, commands.MissingPermissions):
-            message = "You do not have the server permissions needed for that command."
+            perms = ", ".join(p.replace("_", " ").title() for p in original.missing_permissions)
+            message = (
+                f"You need **{perms}** permission to use that command."
+                if perms
+                else "You do not have the server permissions needed for that command."
+            )
         elif isinstance(original, commands.BotMissingPermissions):
-            message = "I am missing a Discord permission needed to do that here."
+            perms = ", ".join(p.replace("_", " ").title() for p in original.missing_permissions)
+            message = (
+                f"I am missing **{perms}** permission to do that here."
+                if perms
+                else "I am missing a Discord permission needed to do that here."
+            )
+        elif isinstance(original, commands.NoPrivateMessage):
+            message = "This command can only be used inside a server."
         elif isinstance(original, commands.MissingRequiredArgument):
             command_name = ctx.command.qualified_name if ctx.command is not None else "that"
             message = f"I am missing `{original.param.name}`. Try `/help command:{command_name}`."
         elif isinstance(original, (commands.BadArgument, commands.UserInputError)):
-            message = "I could not understand one of those arguments. Check `/help` for the format."
+            custom = str(original).strip()
+            if type(original) is commands.BadArgument and custom and len(custom) <= 220:
+                message = custom
+            else:
+                message = "I could not understand one of those arguments. Check `/help` for the format."
         elif isinstance(original, FeatureDisabled):
             message = str(original)
         elif isinstance(original, commands.CheckFailure):
             message = "You cannot use that command here."
+        elif isinstance(original, discord.Forbidden):
+            message = "I don't have the Discord permissions needed to finish that here."
         elif type(original) is commands.CommandError and str(original):
             message = str(original)
         elif isinstance(original, SQLAlchemyError):
@@ -435,10 +453,13 @@ class MeyayaBot(commands.Bot):
                                       channel_id=getattr(ctx.channel, 'id', None),
                                       invocation='slash' if ctx.interaction else 'prefix')
             message = f"🌸 Something broke on my side.\nError ID: `{error_id}`"
-        await ctx.send(
-            embed=meyaya_embed("Tiny Hiccup", message, tone="danger", icon="💭"),
-            ephemeral=ctx.interaction is not None,
-        )
+        try:
+            await ctx.send(
+                embed=meyaya_embed("Tiny Hiccup", message, tone="danger", icon="💭"),
+                ephemeral=ctx.interaction is not None,
+            )
+        except discord.HTTPException:
+            pass
 
     async def on_app_command_error(
         self,
@@ -455,9 +476,21 @@ class MeyayaBot(commands.Bot):
         elif isinstance(original, discord.app_commands.CommandOnCooldown):
             message = f"That command needs a tiny break. Try again in {original.retry_after:.1f}s."
         elif isinstance(original, discord.app_commands.MissingPermissions):
-            message = "You do not have the server permissions needed for that command."
+            perms = ", ".join(p.replace("_", " ").title() for p in original.missing_permissions)
+            message = (
+                f"You need **{perms}** permission to use that command."
+                if perms
+                else "You do not have the server permissions needed for that command."
+            )
         elif isinstance(original, discord.app_commands.BotMissingPermissions):
-            message = "I am missing a Discord permission needed to do that here."
+            perms = ", ".join(p.replace("_", " ").title() for p in original.missing_permissions)
+            message = (
+                f"I am missing **{perms}** permission to do that here."
+                if perms
+                else "I am missing a Discord permission needed to do that here."
+            )
+        elif isinstance(original, discord.app_commands.NoPrivateMessage):
+            message = "This command can only be used inside a server."
         elif isinstance(
             original,
             (discord.app_commands.TransformerError, discord.app_commands.CommandSignatureMismatch),
@@ -465,6 +498,8 @@ class MeyayaBot(commands.Bot):
             message = "I could not understand those options. Open `/help` and try once more."
         elif isinstance(original, discord.app_commands.CheckFailure):
             message = "You cannot use that command here."
+        elif isinstance(original, discord.Forbidden):
+            message = "I don't have the Discord permissions needed to finish that here."
         elif isinstance(original, SQLAlchemyError):
             error_id = health.capture(original, command=getattr(interaction.command, 'qualified_name', 'unknown'),
                                       guild_id=interaction.guild_id, channel_id=interaction.channel_id, invocation='slash')
@@ -474,10 +509,13 @@ class MeyayaBot(commands.Bot):
                                       guild_id=interaction.guild_id, channel_id=interaction.channel_id, invocation='slash')
             message = f"🌸 Something broke on my side.\nError ID: `{error_id}`"
         embed = meyaya_embed("Tiny Hiccup", message, tone="danger", icon="💭")
-        if interaction.response.is_done():
-            await interaction.followup.send(embed=embed, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
     def build_klipy_service(self) -> KlipyService | None:
         """Return the shared Klipy service once runtime clients are ready."""

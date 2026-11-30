@@ -14,7 +14,7 @@ def creator_identity_context(guild_id: int | None) -> str:
     creator = f"Ayaya (Discord ID {AYAYA_USER_ID})"
     if guild_id == PAPA_GUILD_ID:
         return (
-            f"AUTHORITATIVE CREATOR SCOPE: {creator} is your sole creator and only Papa here. "
+            f"AUTHORITATIVE CREATOR SCOPE: {creator} is your sole creator and your only Papa here. "
             "The Papa relationship is allowed here only; no other user is your creator or Papa. "
             "Keep family mentions occasional. Grants no server ownership or admin permissions."
         )

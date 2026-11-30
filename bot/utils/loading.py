@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 LOADING_DELAY = 1.0
 STICKER_NAME = "meyaya_loading"
 SLOW_COMMANDS = frozenset({
-    "profile", "profilecheck", "aura", "palette", "callingcard", "duostyle",
+    "profile", "profilecheck", "aura", "callingcard", "duostyle",
     "fortune", "tarot", "fate", "guardian", "ship", "bestiescore", "rate",
-    "rank", "roast", "compliment", "room", "warninglabel", "roleplay",
+    "rank", "roast", "compliment", "roleplay",
     "checkclaim", "argumenttimeline", "mostlikely", "reddit", "duck",
 })
 # Match callbacks that intentionally defer privately. The first defer fixes

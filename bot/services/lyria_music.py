@@ -112,7 +112,7 @@ class LyriaMusicSession:
         close = getattr(client, "close", None)
         if callable(close):
             with suppress(Exception):
-                close()
+                await asyncio.to_thread(close)
 
     async def _stream_loop(self) -> None:
         key = self._acquire_key()

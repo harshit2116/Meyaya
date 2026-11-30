@@ -69,12 +69,14 @@ def _extract_media_urls(message: Any) -> list[tuple[str, str]]:
             urls.append((url, label))
 
     for embed in getattr(message, "embeds", None) or ():
+        before = len(urls)
         image = getattr(embed, "image", None)
         if image is not None:
             _add(getattr(image, "proxy_url", None) or getattr(image, "url", None), "embed.png")
-        thumb = getattr(embed, "thumbnail", None)
-        if thumb is not None:
-            _add(getattr(thumb, "proxy_url", None) or getattr(thumb, "url", None), "embed-thumb.png")
+        if len(urls) == before:
+            thumb = getattr(embed, "thumbnail", None)
+            if thumb is not None:
+                _add(getattr(thumb, "proxy_url", None) or getattr(thumb, "url", None), "embed-thumb.png")
 
     for sticker in getattr(message, "stickers", None) or ():
         fmt = str(getattr(getattr(sticker, "format", None), "name", "") or "").casefold()
@@ -120,6 +122,7 @@ def _normalize_image_bytes(raw: bytes, filename: str) -> ImageAttachment | None:
                 return None
             opened.load()
             frame = ImageOps.exif_transpose(opened)
+            frame.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
             if frame.mode in {"RGBA", "LA"} or (frame.mode == "P" and "transparency" in frame.info):
                 rgba = frame.convert("RGBA")
                 bg = Image.new("RGB", rgba.size, (24, 24, 28))
@@ -127,7 +130,6 @@ def _normalize_image_bytes(raw: bytes, filename: str) -> ImageAttachment | None:
                 rgb = bg
             else:
                 rgb = frame.convert("RGB")
-            rgb.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
             out = BytesIO()
             rgb.save(out, format="JPEG", quality=82, optimize=True)
             encoded = out.getvalue()
@@ -204,31 +206,32 @@ async def extract_chat_images(
     if not candidates:
         return []
 
-    prepared: list[ImageAttachment] = []
-    for kind, item in candidates:
+    async def _prepare_one(kind: str, item: Any) -> ImageAttachment | None:
         try:
             if kind == "attachment":
                 read_fn = getattr(item, "read", None)
                 if not callable(read_fn):
-                    continue
+                    return None
                 filename = str(getattr(item, "filename", "") or "image")
                 raw = await asyncio.wait_for(read_fn(), timeout=ATTACHMENT_READ_TIMEOUT)
                 if not isinstance(raw, (bytes, bytearray)) or not raw:
-                    continue
+                    return None
                 raw_bytes = bytes(raw)
             else:
                 if http_session is None:
-                    continue
+                    return None
                 url, filename = item
                 fetched = await _fetch_media_bytes(http_session, url)
                 if not fetched:
-                    continue
+                    return None
                 raw_bytes = fetched
-            normalized = await image_work(_normalize_image_bytes, raw_bytes, filename)
-            if normalized is not None:
-                prepared.append(normalized)
+            return await image_work(_normalize_image_bytes, raw_bytes, filename)
         except (TimeoutError, ImageBusy, Exception) as exc:
             logger.debug("Chat image preparation skipped (%s)", type(exc).__name__)
+            return None
+
+    results = await asyncio.gather(*(_prepare_one(kind, item) for kind, item in candidates))
+    prepared = [img for img in results if img is not None]
     if prepared:
         event("chat_vision_attached", count=len(prepared))
     return prepared

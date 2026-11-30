@@ -283,14 +283,24 @@ class MonitorCog(commands.Cog):
             if llm is not None:
                 try:
                     system = build_moderation_instruction()
-                    resp = await llm.generate(
-                        system,
-                        content,
-                        max_output_tokens=12,
-                        timeout_seconds=8,
-                    )
-                    if resp is not None:
-                        confirmed_non_english = self._is_confirmed_non_english(resp.text)
+                    if callable(getattr(llm, "generate_text", None)):
+                        raw_verdict = await llm.generate_text(
+                            system,
+                            content,
+                            max_output_tokens=32,
+                            timeout_seconds=8,
+                        )
+                        if isinstance(raw_verdict, str):
+                            confirmed_non_english = self._is_confirmed_non_english(raw_verdict)
+                    else:
+                        resp = await llm.generate(
+                            system,
+                            content,
+                            max_output_tokens=32,
+                            timeout_seconds=8,
+                        )
+                        if resp is not None:
+                            confirmed_non_english = self._is_confirmed_non_english(resp.text)
                 except Exception:
                     logger.exception("Gemini language verification failed")
 

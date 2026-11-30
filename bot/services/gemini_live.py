@@ -433,7 +433,7 @@ class GeminiLiveSession:
                 if not logged_failure:
                     logger.warning(
                         "[GEMINI] send failed (%s); reconnecting Live session",
-                        exc,
+                        type(exc).__name__,
                     )
                     logged_failure = True
                 await self._reconnect(session, "send failure")
@@ -449,12 +449,14 @@ class GeminiLiveSession:
                 return
 
             logger.warning("[GEMINI] connection lost: %s", reason)
+            self.clear_input_audio()
             await self._close_connection()
             if self.key_pool is not None and len(self.key_pool.slots) > 1:
                 await self._close_client()
 
+            max_attempts = 5
             attempt = 0
-            while self._running:
+            while self._running and attempt < max_attempts:
                 attempt += 1
                 try:
                     await self._open_with_keys()
@@ -472,12 +474,18 @@ class GeminiLiveSession:
                             await self._close_client()
                     delay = min(2 ** min(attempt - 1, 4), 15)
                     logger.warning(
-                        "[GEMINI] reconnect attempt %s failed (%s); retrying in %ss",
+                        "[GEMINI] reconnect attempt %s/%s failed (%s); retrying in %ss",
                         attempt,
+                        max_attempts,
                         type(exc).__name__,
                         delay,
                     )
-                    await asyncio.sleep(delay)
+                    if attempt < max_attempts:
+                        await asyncio.sleep(delay)
+            if self._running:
+                logger.error("[GEMINI] reconnect exhausted after %s attempts; stopping session", max_attempts)
+                self._running = False
+                await self._close_connection()
 
     async def _receiver_loop(self) -> None:
         while self._running:
@@ -500,7 +508,7 @@ class GeminiLiveSession:
                 raise
             except Exception as exc:
                 if self._running:
-                    logger.warning("[GEMINI] receiver disconnected (%s); reconnecting", exc)
+                    logger.warning("[GEMINI] receiver disconnected (%s); reconnecting", type(exc).__name__)
                     await self._reconnect(session, "receive failure")
 
     async def _process_event(self, event: Any) -> None:

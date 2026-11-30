@@ -416,7 +416,7 @@ COMMANDS: tuple[HelpCommand, ...] = (
     ),
     HelpCommand(
         "beatup",
-        "beatup [member]",
+        "beatup [member] [style]",
         "Put your PFP and a friend's PFP onto an anime beatdown GIF.",
         "Fun and Scores",
     ),
@@ -537,7 +537,7 @@ COMMANDS: tuple[HelpCommand, ...] = (
     ),
     HelpCommand(
         "voiceclip",
-        "voiceclip <text>",
+        "voiceclip <text or style | text>",
         "Have Meyaya send a short spoken audio clip right in chat.",
         "Voice Chat",
     ),

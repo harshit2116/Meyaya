@@ -21,7 +21,13 @@ async def server_overview(bot: Any, guild_id: int) -> dict[str, Any]:
     today = now.date()
     async with bot.db_session() as session:
         settings = await session.get(GuildSettings, guild_id)
-        usage = await session.get(GuildUsage, (guild_id, today))
+        usage_res = await session.execute(
+            select(GuildUsage.chats, GuildUsage.commands, GuildUsage.bonus_chats).where(
+                GuildUsage.guild_id == guild_id, GuildUsage.day == today
+            )
+        )
+        first_fn = getattr(usage_res, "first", None)
+        usage_row = first_fn() if callable(first_fn) else await session.get(GuildUsage, (guild_id, today))
         moderation = await session.get(ModerationSettings, guild_id)
         count = func.count(RequestLog.event_id)
         # Request logs are retained for 7 days. These are submitted chat requests,
@@ -34,13 +40,13 @@ async def server_overview(bot: Any, guild_id: int) -> dict[str, Any]:
             .order_by(count.desc(), RequestLog.user_id).limit(3)
         )).all()
         limit = settings.daily_chat_limit if settings else 40
-        used = usage.chats if usage else 0
+        used = int(usage_row.chats) if usage_row else 0
         unlimited = guild_id == bot.settings.quota_exempt_guild_id
         return {
             "limit": limit, "used": used, "unlimited": unlimited,
             "remaining": None if unlimited else max(0, limit - used),
-            "commands": usage.commands if usage else 0,
-            "bonus_chats": usage.bonus_chats if usage else 0,
+            "commands": int(usage_row.commands) if usage_row else 0,
+            "bonus_chats": int(usage_row.bonus_chats) if usage_row else 0,
             "reset": int(datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=UTC).timestamp()),
             "channel": settings.chat_channel_id if settings else None,
             "autoresponder": settings.autoresponder_enabled if settings else False,

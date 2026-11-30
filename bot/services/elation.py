@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import re
 from typing import Any
 
 import discord
@@ -34,13 +35,16 @@ def parse_decree(text: str) -> dict[str, Any] | None:
     text = text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 and end > start:
+        text = text[start : end + 1]
     try:
         value = json.loads(text)
     except (ValueError, TypeError):
         return None
     if not isinstance(value, dict) or not isinstance(value.get("reply"), str):
         return None
-    reply = value["reply"].strip()
+    reply = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", " - ", value["reply"]).strip()
     if not reply or len(reply) > 1400:
         return None
     return {

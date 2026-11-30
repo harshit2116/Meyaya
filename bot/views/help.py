@@ -81,12 +81,18 @@ def build_help_embed(
         )
         examples = {
             "mostlikely": "mostlikely @Alex @Sam win a cooking contest",
-            "room": "room @Alex",
-            "warninglabel": "warninglabel @Alex",
             "fortune": "fortune",
             "ship": "ship @Alex @Sam",
             "bestiescore": "bestie random",
             "rate": "rate pineapple pizza",
+            "sing": "sing late night lofi | neon lights and rain",
+            "voiceclip": "voiceclip dramatic | Hello everyone!",
+            "reddit": "reddit AITA for stealing the last slice?",
+            "gif": "gif happy dance",
+            "roleplay": "roleplay alya hey how was class today?",
+            "beatup": "beatup @Alex",
+            "samba": "samba @Alex",
+            "disco": "disco @Alex @Sam",
             "argumenttimeline": "argumenttimeline https://discord.com/channels/123/456/789",
             "checkclaim": "checkclaim https://discord.com/channels/123/456/789",
         }
@@ -186,7 +192,7 @@ def build_help_embed(
         "Meyaya's Command Directory",
         description=(
             "Every available command is listed below, grouped by category.\n\n"
-            f"**Quick lookup** · `/help command:profile` or `{command_prefix} h p`\n"
+            f"**Quick lookup** · `/help command:profile` or `{command_prefix} help profile`\n"
             f"**Short forms** · `{command_prefix} pc` (profilecheck) · `{command_prefix} dg` (dungeon)\n"
             f"**Command styles** · `/command` · `{command_prefix} command` · {bot_mention}"
         ),

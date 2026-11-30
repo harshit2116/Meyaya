@@ -115,7 +115,7 @@ class Dashboard:
                 self.security.check_request(request)
                 if request.path.startswith("/api/"):
                     if request.path == "/api/login":
-                        self.security.throttle(request.remote)
+                        self.security.throttle(self.security.client_key(request))
                     elif not local_no_auth:
                         supplied = request.headers.get("Authorization", "")
                         api_access = bool(api_token and supplied.startswith('Bearer ') and hmac.compare_digest(supplied[7:].encode(), api_token.encode()))
@@ -128,7 +128,7 @@ class Dashboard:
                         if api_access and request.method not in {'GET', 'HEAD'}:
                             raise web.HTTPForbidden(text='This API token is read-only')
                         if not api_access and not edit_access and (not supplied.startswith("Bearer ") or not self.security.authenticated(supplied[7:])):
-                            self.security.throttle(request.remote)
+                            self.security.throttle(self.security.client_key(request))
                             raise web.HTTPUnauthorized(text="Owner session expired or missing")
                     if request.method not in {"GET", "HEAD"} and request.content_type != "application/json":
                         raise web.HTTPUnsupportedMediaType()
@@ -229,7 +229,7 @@ class Dashboard:
                     or bool(code) == bool(supplied_token)):
                 raise ValueError()
         except (ValueError, AttributeError):
-            raise web.HTTPBadRequest()
+            raise web.HTTPBadRequest() from None
         valid = (self._login_links.pop(code, 0) > time.monotonic()) if code else hmac.compare_digest(
             supplied_token.encode(), self.bot.settings.dashboard_token.encode()
         )
@@ -250,7 +250,7 @@ class Dashboard:
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         if self.bot.get_guild(guild_id) is None:
             raise web.HTTPNotFound(text='Server not found')
         now = time.monotonic()
@@ -294,7 +294,7 @@ class Dashboard:
             ):
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
-            raise web.HTTPBadRequest(text="Invalid blacklist change")
+            raise web.HTTPBadRequest(text="Invalid blacklist change") from None
         if self.bot.get_guild(guild_id) is None:
             raise web.HTTPNotFound(text="Server not found")
         await self.bot.chat_blacklist.set(
@@ -394,14 +394,17 @@ class Dashboard:
             if not 0 < gid < 2**63:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         if not await self._known_server(gid):
             raise web.HTTPNotFound(text='Server not found')
         async with self.bot.db_session() as session:
             events = (await session.scalars(select(GuildEvent).where(GuildEvent.guild_id == gid)
                 .order_by(GuildEvent.occurred_at.desc(), GuildEvent.id.desc()).limit(100))).all()
-            daily = (await session.scalars(select(GuildUsage).where(GuildUsage.guild_id == gid,
-                GuildUsage.day >= datetime.now(UTC).date()-timedelta(days=13)).order_by(GuildUsage.day))).all()
+            daily = (await session.execute(
+                select(GuildUsage.day, GuildUsage.chats, GuildUsage.bonus_chats, GuildUsage.commands)
+                .where(GuildUsage.guild_id == gid, GuildUsage.day >= datetime.now(UTC).date() - timedelta(days=13))
+                .order_by(GuildUsage.day)
+            )).all()
         errors = [row for row in reversed(list(health_telemetry.errors.values())) if str(row.get('guild_id')) == str(gid)][:20]
         return web.json_response(dict(history=[dict(id=row.id, type=row.event_type,
             timestamp=row.occurred_at.isoformat(), actor=row.actor, details=row.details) for row in events],
@@ -415,7 +418,7 @@ class Dashboard:
             if guild_id <= 0 or (before is not None and not 0 < before < 2**63):
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text="Invalid server or pagination cursor")
+            raise web.HTTPBadRequest(text="Invalid server or pagination cursor") from None
         if not await self._known_server(guild_id):
             raise web.HTTPNotFound(text="Server not found")
         kind = request.query.get('kind', 'all')
@@ -432,7 +435,7 @@ class Dashboard:
             if not 0 < guild_id < 2**63 or (before is not None and not 0 < before < 2**63):
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server or cursor')
+            raise web.HTTPBadRequest(text='Invalid server or cursor') from None
         if not await self._known_server(guild_id):
             raise web.HTTPNotFound(text='Server not found')
         return web.json_response(await self.bot.request_log.page(guild_id, before, kind='command'))
@@ -444,7 +447,7 @@ class Dashboard:
             if not 0 < guild_id < 2**63 or (before is not None and not 0 < before < 2**63):
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server or pagination cursor')
+            raise web.HTTPBadRequest(text='Invalid server or pagination cursor') from None
         if not await self._known_server(guild_id):
             raise web.HTTPNotFound(text='Server not found')
         return web.json_response(await self.bot.voice_summaries.page(guild_id, before))
@@ -455,7 +458,7 @@ class Dashboard:
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text="Invalid server ID")
+            raise web.HTTPBadRequest(text="Invalid server ID") from None
         guild = self.bot.get_guild(guild_id)
         if guild is None:
             saved = await self._saved_server(guild_id)
@@ -494,7 +497,7 @@ class Dashboard:
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         guild = self.bot.get_guild(guild_id)
         if guild is None:
             saved = await self._saved_server(guild_id)
@@ -513,7 +516,7 @@ class Dashboard:
             if not 0 < guild_id < 2**64:
                 raise ValueError()
         except ValueError:
-            raise web.HTTPBadRequest(text='Invalid server ID')
+            raise web.HTTPBadRequest(text='Invalid server ID') from None
         if not await self._known_server(guild_id):
             raise web.HTTPNotFound(text='Server not found')
         return web.json_response(await self.bot.usage.command_report(guild_id))
@@ -544,7 +547,7 @@ class Dashboard:
         try:
             guild_id = int(raw_guild_id) if raw_guild_id else None
         except ValueError:
-            raise web.HTTPBadRequest(text="Invalid server filter")
+            raise web.HTTPBadRequest(text="Invalid server filter") from None
         if guild_id is not None:
             if guild_id <= 0:
                 raise web.HTTPBadRequest(text="Invalid server filter")
@@ -597,7 +600,7 @@ class Dashboard:
             limit = int(request.query.get("limit", "50"))
             offset = int(request.query.get("offset", "0"))
         except ValueError:
-            raise web.HTTPBadRequest(text="Invalid dashboard filter")
+            raise web.HTTPBadRequest(text="Invalid dashboard filter") from None
         query = request.query.get("q", "").strip()
         status = request.query.get("status", "all").strip().lower()
         if (
@@ -766,8 +769,16 @@ class Dashboard:
                 select(func.count()).select_from(MeyayaUserState).where(*filters)
             )
             records = (
-                await session.scalars(
-                    select(MeyayaUserState)
+                await session.execute(
+                    select(
+                        MeyayaUserState.guild_id,
+                        MeyayaUserState.user_id,
+                        MeyayaUserState.nickname,
+                        MeyayaUserState.familiarity,
+                        MeyayaUserState.affection,
+                        MeyayaUserState.annoyance,
+                        MeyayaUserState.updated_at,
+                    )
                     .where(*filters)
                     .order_by(MeyayaUserState.updated_at.desc())
                     .offset(offset)
@@ -805,7 +816,7 @@ class Dashboard:
             guild_id = int(request.match_info['guild_id'])
             body = await request.json()
         except (TypeError, ValueError):
-            raise web.HTTPBadRequest(text='Invalid request')
+            raise web.HTTPBadRequest(text='Invalid request') from None
         if body != {'confirm': True} or type(body.get('confirm')) is not bool:
             raise web.HTTPBadRequest(text='Confirm resetting today\'s chat usage')
         if self.bot.get_guild(guild_id) is None:
@@ -826,7 +837,7 @@ class Dashboard:
             guild_id = int(request.match_info["guild_id"])
             data = await request.json()
         except (ValueError, TypeError):
-            raise web.HTTPBadRequest(text="Invalid request")
+            raise web.HTTPBadRequest(text="Invalid request") from None
         if self.bot.get_guild(guild_id) is None:
             raise web.HTTPNotFound(text="Server not found")
         if not isinstance(data, dict) or not {"prefix", "autoresponder", "limit"} <= set(data) or set(data) - {"prefix", "autoresponder", "limit", "features"}:

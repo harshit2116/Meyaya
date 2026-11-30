@@ -127,6 +127,7 @@ def _render_solosamba_sync(
     meyaya_assets_dir: Path,
     dancers: list[DiscoDancer],
     ffmpeg_bin: str,
+    deadline: float | None = None,
 ) -> bytes | None:
     """Stream base video frames, paste face-tracked circular PFPs + Meyaya cameo, and re-encode MP4."""
     tracks = _load_tracks(str(tracks_path))
@@ -235,13 +236,17 @@ def _render_solosamba_sync(
             str(out_path),
         ]
 
+        dec_proc: subprocess.Popen[bytes] | None = None
+        enc_proc: subprocess.Popen[bytes] | None = None
         with dec_err.open("wb") as dec_err_f, enc_err.open("wb") as enc_err_f:
-            dec_proc = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=dec_err_f)
-            enc_proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=enc_err_f)
-            assert dec_proc.stdout is not None
-            assert enc_proc.stdin is not None
             try:
+                dec_proc = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=dec_err_f)
+                enc_proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=enc_err_f)
+                assert dec_proc.stdout is not None
+                assert enc_proc.stdin is not None
                 for frame_idx in range(total_frames):
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise TimeoutError("SoloSamba frame loop exceeded render deadline")
                     raw = _read_exact(dec_proc.stdout, frame_bytes_len)
                     if len(raw) < frame_bytes_len:
                         break
@@ -300,22 +305,24 @@ def _render_solosamba_sync(
                 dec_proc.stdout.close()
                 dec_proc.wait(timeout=15)
                 enc_proc.wait(timeout=20)
-            except Exception:
+            except BaseException:
                 for proc in (dec_proc, enc_proc):
+                    if proc is None:
+                        continue
                     with suppress(OSError):
                         proc.kill()
                     with suppress(OSError, subprocess.TimeoutExpired):
                         proc.wait(timeout=2)
                 raise
 
-        if enc_proc.returncode == 0 and out_path.exists():
+        if enc_proc is not None and enc_proc.returncode == 0 and out_path.exists():
             data = out_path.read_bytes()
             if data:
                 return data
         logger.warning(
             "SoloSamba ffmpeg failed dec_rc=%s enc_rc=%s",
-            dec_proc.returncode,
-            enc_proc.returncode,
+            dec_proc.returncode if dec_proc is not None else None,
+            enc_proc.returncode if enc_proc is not None else None,
         )
     return None
 
@@ -363,6 +370,7 @@ class SoloSambaRenderer:
                         self.meyaya_assets_dir,
                         list(dancers)[:MAX_CAST],
                         ffmpeg_bin,
+                        started + RENDER_TIMEOUT_SECONDS,
                     ),
                     timeout=RENDER_TIMEOUT_SECONDS,
                 )

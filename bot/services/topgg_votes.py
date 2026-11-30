@@ -217,25 +217,26 @@ class TopggVoteService:
 
     async def status(self, user_id: int) -> dict[str, Any]:
         now = datetime.now(UTC)
+        active_remaining = func.coalesce(
+            func.sum(TopggVote.credits - TopggVote.used).filter(
+                TopggVote.expires_at > now,
+                TopggVote.voted_at <= now,
+            ),
+            0,
+        )
         async with self.sessions() as session:
             row = (
                 await session.execute(
                     select(
-                        TopggVote.voted_at, TopggVote.expires_at, TopggVote.credits, TopggVote.used
-                    )
-                    .where(TopggVote.user_id == user_id)
-                    .order_by(TopggVote.voted_at.desc())
-                    .limit(1)
+                        func.max(TopggVote.expires_at).label("expires_at"),
+                        active_remaining.label("remaining"),
+                    ).where(TopggVote.user_id == user_id)
                 )
             ).first()
-            remaining = await session.scalar(
-                select(func.coalesce(func.sum(TopggVote.credits - TopggVote.used), 0)).where(
-                    TopggVote.user_id == user_id,
-                    TopggVote.expires_at > now,
-                    TopggVote.voted_at <= now,
-                )
-            )
-        return {"remaining": remaining, "expires_at": row.expires_at if row else None}
+        return {
+            "remaining": int(row.remaining) if row and row.remaining is not None else 0,
+            "expires_at": row.expires_at if row else None,
+        }
 
     @staticmethod
     async def reserve(session: Any, user_id: int, now: datetime) -> str | None:

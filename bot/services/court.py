@@ -425,7 +425,7 @@ def parse_court_decision(raw: str) -> CourtJudgement | CourtClarification:
         if target not in {"plaintiff", "defendant", "both"}:
             raise ValueError("A clarification target must be plaintiff, defendant, or both.")
         return CourtClarification(
-            question=" ".join(question.split())[:500],
+            question=_clean_court_text(question, 500),
             target=target,
         )
 
@@ -456,12 +456,17 @@ def parse_court_decision(raw: str) -> CourtJudgement | CourtClarification:
         raise ValueError("Punishment must be text or null.")
     return CourtJudgement(
         verdict=verdict,
-        plaintiff_summary=" ".join(plaintiff_summary.split())[:500],
-        defendant_summary=" ".join(defendant_summary.split())[:500],
-        reasoning=" ".join(reasoning.split())[:600],
-        decisive_factors=" ".join(decisive_factors.split())[:500],
-        punishment=safe_entertainment_punishment(punishment),
+        plaintiff_summary=_clean_court_text(plaintiff_summary, 500),
+        defendant_summary=_clean_court_text(defendant_summary, 500),
+        reasoning=_clean_court_text(reasoning, 600),
+        decisive_factors=_clean_court_text(decisive_factors, 500),
+        punishment=_clean_court_text(punishment_text, 240) if (punishment_text := safe_entertainment_punishment(punishment)) else None,
     )
+
+
+def _clean_court_text(value: str, limit: int) -> str:
+    cleaned = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", " - ", value)
+    return " ".join(cleaned.split())[:limit]
 
 
 def parse_court_judgement(raw: str) -> CourtJudgement:
@@ -482,6 +487,8 @@ class CourtJudge:
     async def judge(self, evidence: CourtEvidence) -> CourtJudgement | CourtClarification | None:
         if self.llm is None:
             return None
+        from bot.services.ai_guard import multi_step_ai_scope
+
         witnesses = [
             {"witness_id": f"W{index}", "statement": statement}
             for index, (_, statement) in enumerate(evidence.witness_statements, start=1)
@@ -499,18 +506,32 @@ class CourtJudge:
         prompt = "Judge this case using only the supplied evidence: " + json.dumps(
             evidence_payload, ensure_ascii=False
         )
+        shape_hint = (
+            f"Verdict: {verdict_schema}. Clarification: {clarification_schema}."
+            if can_clarify
+            else f"Verdict only (no clarification allowed): {verdict_schema}."
+        )
         correction_prompt = (
             prompt
-            + "\nYour previous result was invalid. Return corrected JSON only using one allowed "
-            f"shape. Verdict: {verdict_schema}. Clarification: {clarification_schema}."
+            + "\nYour previous result was invalid. Return corrected JSON only using an allowed "
+            f"shape. {shape_hint}"
         )
         for attempt in range(2):
-            reply = await self.llm.generate_json(
-                system,
-                prompt if attempt == 0 else correction_prompt,
-                max_output_tokens=500,
-                timeout_seconds=15,
-            )
+            if attempt == 0:
+                reply = await self.llm.generate_json(
+                    system,
+                    prompt,
+                    max_output_tokens=1000,
+                    timeout_seconds=25,
+                )
+            else:
+                with multi_step_ai_scope():
+                    reply = await self.llm.generate_json(
+                        system,
+                        correction_prompt,
+                        max_output_tokens=1000,
+                        timeout_seconds=25,
+                    )
             if reply is None:
                 continue
             try:

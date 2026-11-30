@@ -141,7 +141,7 @@ async def capture_lyria_pcm(
             close = getattr(client, "close", None)
             if callable(close):
                 with suppress(Exception):
-                    close()
+                    await asyncio.to_thread(close)
 
     captured = len(buf) >= LYRIA_BYTES_PER_SECOND * 4
     event("llm_request", operation="music_capture", provider="lyria", model=model,
@@ -181,8 +181,8 @@ async def mix_song_mp3(
             vocal_path = tmp / "vocal.wav"
             bgm_path = tmp / "bgm.pcm"
             out_path = tmp / "song.mp3"
-            vocal_path.write_bytes(vocal_wav)
-            bgm_path.write_bytes(bgm_pcm)
+            await asyncio.to_thread(vocal_path.write_bytes, vocal_wav)
+            await asyncio.to_thread(bgm_path.write_bytes, bgm_pcm)
 
             proc = await asyncio.create_subprocess_exec(
                 ffmpeg_bin,
@@ -223,7 +223,7 @@ async def mix_song_mp3(
                         async with asyncio.timeout(2):
                             await proc.wait()
             if proc.returncode == 0 and out_path.exists():
-                mixed = out_path.read_bytes()
+                mixed = await asyncio.to_thread(out_path.read_bytes)
                 if mixed:
                     return mixed, "meyaya-song.mp3", True
     except (OSError, TimeoutError) as exc:

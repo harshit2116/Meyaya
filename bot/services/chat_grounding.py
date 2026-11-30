@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 LIVE_CACHE_TTL_SECONDS = 600.0
 LIVE_CACHE_MAX_ENTRIES = 64
-LIVE_LOOKUP_TIMEOUT_SECONDS = 7.0
+LIVE_LOOKUP_TIMEOUT_SECONDS = 4.5
+TOTAL_GROUNDING_BUDGET_SECONDS = 5.5
 
 _live_cache: dict[str, tuple[float, str]] = {}
 
@@ -45,7 +46,14 @@ _QUESTION_RE = re.compile(
 )
 _CASUAL_TODAY_RE = re.compile(
     r"^\s*(?:how\s+(?:are|r)\s+(?:you|u)|how(?:'s| is)\s+(?:your|ur)\s+day|"
-    r"what(?:'s| is)\s+up|wyd|how\s+u\s+doing)\b",
+    r"what(?:'s| is)\s+up|wyd|how\s+u\s+doing)\b|"
+    r"\b(?:what|where|how)\s+(?:are|r|were|did)\s+(?:you|u|we|i)\b.*\b(?:today|right now|this week|lately|currently)\b|"
+    r"\bdid\s+(?:anything|u|you)\b.*\b(?:today|this week)\b",
+    re.IGNORECASE,
+)
+_VOLATILE_REALTIME_RE = re.compile(
+    r"\b(weather|live score|stock price|current price|exchange rate|breaking news|"
+    r"what happened today|who won|right now|today)\b",
     re.IGNORECASE,
 )
 
@@ -85,6 +93,7 @@ async def fetch_live_chat_context(
     grounded_fn: Any = getattr(llm, "grounded_generate", None)
     today_str = datetime.now(UTC).strftime("%Y-%m-%d")
     snippet: str | None = None
+    deadline = time.monotonic() + TOTAL_GROUNDING_BUDGET_SECONDS
 
     if callable(grounded_fn) and fact_check_service.grounding_cooldown_remaining() == 0:
         try:
@@ -119,13 +128,19 @@ async def fetch_live_chat_context(
         except Exception:
             logger.debug("Chat live grounding unexpected error", exc_info=True)
 
-    if snippet is None and http_session is not None:
+    remaining = deadline - time.monotonic()
+    if (
+        snippet is None
+        and http_session is not None
+        and remaining >= 1.0
+        and not _VOLATILE_REALTIME_RE.search(query)
+    ):
         try:
-            async with asyncio.timeout(4.0):
+            async with asyncio.timeout(min(3.0, remaining)):
                 sources = await search_web_sources(http_session, [query[:120]], max_sources=3)
             if sources:
                 lines = [f"- {src.title}: {src.snippet[:160]}" for src in sources[:3]]
-                snippet = "\n".join(lines)[:550]
+                snippet = "Reference encyclopedia context (not live breaking news):\n" + "\n".join(lines)[:490]
                 event("chat_grounding_ok", source="web_research", sources=len(sources))
         except (TimeoutError, Exception):
             logger.debug("Chat web_research fallback skipped", exc_info=True)

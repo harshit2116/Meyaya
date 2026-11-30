@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from dataclasses import dataclass
 import re
+import time
 from typing import Any
 from sqlalchemy import select, update, func, case, cast, Integer, true
 from sqlalchemy.dialects.postgresql import insert, array
@@ -40,6 +41,21 @@ class UsageService:
         self.sessions = session_factory
         self.exempt_guild_id = exempt_guild_id
         self.vote_rewards_enabled = vote_rewards_enabled
+        self._last_activity_touch: dict[int, float] = {}
+
+    async def _touch_activity(self, session: Any, guild_id: int) -> None:
+        """Throttle guild_identities.last_activity_at updates to at most once/60s per guild."""
+        now_mono = time.monotonic()
+        if now_mono - self._last_activity_touch.get(guild_id, float("-inf")) < 60.0:
+            return
+        if len(self._last_activity_touch) >= 2048 and guild_id not in self._last_activity_touch:
+            self._last_activity_touch.pop(next(iter(self._last_activity_touch)))
+        self._last_activity_touch[guild_id] = now_mono
+        await session.execute(
+            update(GuildIdentity)
+            .where(GuildIdentity.guild_id == guild_id)
+            .values(last_activity_at=datetime.now(UTC))
+        )
 
     async def reserve(self, guild_id: int, *, user_id: int | None = None) -> UsageReservation:
         now = datetime.now(UTC)
@@ -72,8 +88,7 @@ class UsageService:
                 raise ChatLimitReached(
                     f"This server has used its {limit} daily Meyaya messages. The allowance resets at midnight UTC.{vote_hint}"
                 )
-            await session.execute(update(GuildIdentity).where(GuildIdentity.guild_id == guild_id)
-                                  .values(last_activity_at=datetime.now(UTC)))
+            await self._touch_activity(session, guild_id)
             await session.commit()
         return UsageReservation(day, count, vote_id)
 
@@ -95,8 +110,7 @@ class UsageService:
                     .where(*conditions)
                     .values(chats=func.greatest(0, GuildUsage.chats - 1))
                 )
-            await session.execute(update(GuildIdentity).where(GuildIdentity.guild_id == guild_id)
-                                  .values(last_activity_at=datetime.now(UTC)))
+            await self._touch_activity(session, guild_id)
             await session.commit()
 
     @staticmethod
@@ -128,8 +142,7 @@ class UsageService:
                     set_=changes,
                 )
             )
-            await session.execute(update(GuildIdentity).where(GuildIdentity.guild_id == guild_id)
-                                  .values(last_activity_at=datetime.now(UTC)))
+            await self._touch_activity(session, guild_id)
             await session.commit()
 
     async def command_report(self, guild_id: int) -> dict[str, Any]:

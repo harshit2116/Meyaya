@@ -176,6 +176,24 @@ class GameSubmissionModal(discord.ui.Modal):
             await self.judge_callback(self.session_id, None, False, self.public_message, False)
 
 
+async def _check_game_access(interaction: discord.Interaction) -> bool:
+    bot = interaction.client
+    blacklist = getattr(bot, "chat_blacklist", None)
+    if blacklist and blacklist.is_command_blocked(interaction.guild_id, interaction.user.id):
+        await interaction.response.send_message(
+            "Meyaya commands are restricted for you here.", ephemeral=True
+        )
+        return False
+    if interaction.guild_id is not None and not getattr(bot, "feature_enabled", lambda *_: True)(
+        interaction.guild_id, "Multiplayer Games"
+    ):
+        await interaction.response.send_message(
+            "Multiplayer Games are turned off in this server.", ephemeral=True
+        )
+        return False
+    return True
+
+
 class GameLobbyView(MeyayaView):
     def __init__(
         self,
@@ -189,6 +207,9 @@ class GameLobbyView(MeyayaView):
         self.session_id = session_id
         self.judge_callback = judge_callback
         self.message: discord.Message | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _check_game_access(interaction)
 
     async def _error(self, interaction: discord.Interaction, exc: GameSessionError) -> None:
         await interaction.response.send_message(str(exc), ephemeral=True)
@@ -298,6 +319,9 @@ class GameCollectionView(MeyayaView):
         session = self.service.get(session_id)
         if session is not None and session.status is GameStatus.LOCKED:
             self.submit.disabled = True
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _check_game_access(interaction)
 
     @discord.ui.button(label="Submit privately", emoji="✍️", style=discord.ButtonStyle.primary)
     async def submit(self, interaction: discord.Interaction, _: discord.ui.Button[Any]) -> None:

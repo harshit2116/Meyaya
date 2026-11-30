@@ -210,7 +210,7 @@ class VoiceSummaryService:
                             "Voice recap generation unavailable error=%s", type(error).__name__
                         )
                     if isinstance(summary, str) and summary.strip():
-                        summary = summary.strip().replace("—", ", ")[:MAX_SUMMARY_CHARS]
+                        summary = re.sub(r"[ \t]*[\u2014\u2013][ \t]*", " - ", summary.strip())[:MAX_SUMMARY_CHARS]
                         words = list(re.finditer(r"\S+", summary))
                         if len(words) > 150:
                             summary = summary[:words[149].end()]

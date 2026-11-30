@@ -36,6 +36,7 @@ from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService
 from bot.utils.command_context import remember_command_result
 from bot.utils.image_work import image_work
+from bot.utils.render_status import RenderStatus, ensure_text_permissions, upload_limit_for
 from bot.views.profile_check import ProfileCheckOpinionView
 
 
@@ -100,6 +101,7 @@ class ProfileStudioCog(commands.Cog):
         name="profilecheck",
         description="Score a member's avatar, banner, decoration, and overall profile look.",
     )
+    @commands.guild_only()
     @commands.cooldown(1, 12, commands.BucketType.member)
     @app_commands.describe(member="Member whose visible Discord profile should be reviewed")
     @discord_context("profile_studio")
@@ -108,34 +110,37 @@ class ProfileStudioCog(commands.Cog):
         ctx: commands.Context[Any],
         member: discord.Member | None = None,
     ) -> None:
+        if ctx.guild is not None and not await ensure_text_permissions(ctx, "post the profile check card"):
+            return
         target = await self._member(ctx, member)
         if target is None or ctx.guild is None:
             return
         started = monotonic()
-        visual = await self.aesthetics.inspect(target, refresh=True, animated=True)
-        inspected = monotonic()
-        upload_limit = getattr(ctx.interaction, "filesize_limit", None) or ctx.guild.filesize_limit
-        visual, rendered, extension = await self._profile_renderer.render(visual, max_bytes=upload_limit)
-        if len(rendered) > upload_limit:
-            raise commands.CommandError("This profile card is too large for this channel's upload limit.")
-        prepared = monotonic()
-        review = profile_review_result(visual)
-        remember_command_result(ctx, **review)
-        opinion_view = ProfileCheckOpinionView(
-            bot=self.bot,
-            guild_id=ctx.guild.id,
-            invoker_id=ctx.author.id,
-            target_id=target.id,
-            target_name=visual.name,
-            review=review,
-            avatar_bytes=visual.avatar,
-            banner_bytes=visual.banner,
-        )
-        await ctx.send(
-            file=discord.File(BytesIO(rendered), filename=f"meyaya-profile-check.{extension}"),
-            view=opinion_view,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        async with RenderStatus(ctx, "✨ Inspecting profile assets and rendering your visual review..."):
+            visual = await self.aesthetics.inspect(target, refresh=True, animated=True)
+            inspected = monotonic()
+            upload_limit = upload_limit_for(ctx)
+            visual, rendered, extension = await self._profile_renderer.render(visual, max_bytes=upload_limit)
+            if len(rendered) > upload_limit:
+                raise commands.CommandError("This profile card is too large for this channel's upload limit.")
+            prepared = monotonic()
+            review = profile_review_result(visual)
+            remember_command_result(ctx, **review)
+            opinion_view = ProfileCheckOpinionView(
+                bot=self.bot,
+                guild_id=ctx.guild.id,
+                invoker_id=ctx.author.id,
+                target_id=target.id,
+                target_name=visual.name,
+                review=review,
+                avatar_bytes=visual.avatar,
+                banner_bytes=visual.banner,
+            )
+            opinion_view.message = await ctx.send(
+                file=discord.File(BytesIO(rendered), filename=f"meyaya-profile-check.{extension}"),
+                view=opinion_view,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
         logging.getLogger(__name__).log(
             logging.INFO if monotonic() - started >= 2 else logging.DEBUG,
             "profilecheck inspect_ms=%.1f prepare_ms=%.1f upload_ms=%.1f",
@@ -147,6 +152,7 @@ class ProfileStudioCog(commands.Cog):
             self._reviews.popitem(last=False)
 
     @commands.hybrid_command(name="aura", description="Reveal a member's profile aura.")  # type: ignore[arg-type]
+    @commands.guild_only()
     @commands.cooldown(1, 10, commands.BucketType.member)
     @app_commands.describe(member="Member whose profile aura should be revealed")
     @discord_context("profile_studio")
@@ -155,6 +161,8 @@ class ProfileStudioCog(commands.Cog):
         ctx: commands.Context[Any],
         member: discord.Member | None = None,
     ) -> None:
+        if ctx.guild is not None and not await ensure_text_permissions(ctx, "post the aura card"):
+            return
         target = await self._member(ctx, member)
         if target is None:
             return
@@ -173,6 +181,7 @@ class ProfileStudioCog(commands.Cog):
         name="duostyle",
         description="See how well two members' profile styles match.",
     )
+    @commands.guild_only()
     @commands.cooldown(1, 12, commands.BucketType.member)
     @app_commands.describe(first="First member", second="Second member")
     @discord_context("profile_studio")
@@ -184,6 +193,8 @@ class ProfileStudioCog(commands.Cog):
     ) -> None:
         if ctx.guild is None:
             await ctx.send("This command only works inside a server.", ephemeral=True)
+            return
+        if not await ensure_text_permissions(ctx, "post the duo style card"):
             return
         if first.id == second.id:
             await ctx.send("Choose two different members for a duo check.", ephemeral=True)
@@ -210,6 +221,7 @@ class ProfileStudioCog(commands.Cog):
         name="callingcard",
         description="Make a collectible card from a profile and Meyaya bond.",
     )
+    @commands.guild_only()
     @commands.cooldown(1, 12, commands.BucketType.member)
     @app_commands.describe(member="Member whose Meyaya calling card should be created")
     @discord_context("profile_studio")
@@ -218,6 +230,8 @@ class ProfileStudioCog(commands.Cog):
         ctx: commands.Context[Any],
         member: discord.Member | None = None,
     ) -> None:
+        if ctx.guild is not None and not await ensure_text_permissions(ctx, "post the calling card"):
+            return
         target = await self._member(ctx, member)
         if target is None or ctx.guild is None:
             return

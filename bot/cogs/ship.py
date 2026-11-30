@@ -264,9 +264,18 @@ class ShipCog(commands.Cog):
             # Discord's API connector. Bound both time and downloaded bytes.
             async with asyncio.timeout(8):
                 session = getattr(self.bot, "http_session", None)
-                if session is not None and not session.closed:
-                    async with session.get(key) as response:
+                from urllib.parse import urlparse
+                parsed = urlparse(key)
+                safe_cdn = parsed.scheme == "https" and (parsed.hostname or "").lower() in {
+                    "cdn.discordapp.com",
+                    "media.discordapp.net",
+                }
+                if session is not None and not session.closed and safe_cdn:
+                    async with session.get(key, allow_redirects=False) as response:
                         response.raise_for_status()
+                        content_len = getattr(response, "content_length", None)
+                        if isinstance(content_len, int) and content_len > 2 * 1024 * 1024:
+                            raise ValueError("Avatar exceeds download limit")
                         buf = bytearray()
                         async for chunk in response.content.iter_chunked(65536):
                             buf.extend(chunk)

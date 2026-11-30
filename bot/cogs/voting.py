@@ -47,6 +47,8 @@ class VoteView(MeyayaView):
         super().__init__(timeout=180)
         self.cog = cog
         self.owner_id = owner_id
+        self.message: Any = None
+        self._check_button: discord.ui.Button[Any] | None = None
         bot_id = cog.bot.user.id if cog.bot.user is not None else 0
         self.add_item(
             discord.ui.Button(
@@ -59,6 +61,7 @@ class VoteView(MeyayaView):
                 label="Check vote", style=discord.ButtonStyle.primary
             )
             button.callback = self.check_vote  # type: ignore[method-assign]
+            self._check_button = button
             self.add_item(button)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -78,11 +81,26 @@ class VoteView(MeyayaView):
     async def check_vote(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         embed = await self.cog.reward_embed(interaction.user.id, recipient=interaction.user)
-        await interaction.followup.send(
-            embed=embed,
-            view=VoteView(self.cog, interaction.user.id),
-            ephemeral=True,
-        )
+        new_view = VoteView(self.cog, interaction.user.id)
+        try:
+            await interaction.edit_original_response(embed=embed, view=new_view)
+            new_view.message = interaction.message
+        except Exception:
+            await interaction.followup.send(
+                embed=embed,
+                view=new_view,
+                ephemeral=True,
+            )
+
+    async def on_timeout(self) -> None:
+        if self._check_button is not None:
+            self._check_button.disabled = True
+        self.stop()
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
 
 class VotingCog(commands.Cog):
