@@ -428,20 +428,20 @@ COMMANDS: tuple[HelpCommand, ...] = (
     ),
     HelpCommand(
         "marry",
-        "marry <member>",
-        "Send a marriage proposal that requires consent.",
+        "marry <member> [note]",
+        "Send a celestial marriage proposal card with an optional note.",
         "Relationships",
     ),
     HelpCommand(
         "marriage",
         "marriage [member]",
-        "See a member's spouse, time together, and next anniversary.",
+        "View a member's official marriage certificate, milestones, and anniversary.",
         "Relationships",
     ),
     HelpCommand(
         "renewvows",
-        "renewvows <vow>",
-        "Write a new public vow to your current spouse.",
+        "renewvows [vow]",
+        "Seal a keepsake vow card to your spouse (or open the vow writer).",
         "Relationships",
     ),
     HelpCommand(

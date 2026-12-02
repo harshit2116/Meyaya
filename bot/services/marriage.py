@@ -34,6 +34,97 @@ class PendingProposalError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class MarriageMilestone:
+    """Anniversary progression tier computed purely from marriage duration."""
+
+    roman: str
+    title: str
+    min_days: int
+    next_days: int | None
+    tagline: str
+    accent_hex: str
+
+
+MARRIAGE_MILESTONES: tuple[MarriageMilestone, ...] = (
+    MarriageMilestone(
+        roman="I",
+        title="Newlywed Starlight",
+        min_days=0,
+        next_days=7,
+        tagline="A brand-new chapter written under Meyaya's sky.",
+        accent_hex="#f196b6",
+    ),
+    MarriageMilestone(
+        roman="II",
+        title="Crescent Promise",
+        min_days=7,
+        next_days=30,
+        tagline="Past the first week and already glowing together.",
+        accent_hex="#f3a8c8",
+    ),
+    MarriageMilestone(
+        roman="III",
+        title="Velvet Devotion",
+        min_days=30,
+        next_days=100,
+        tagline="A full moon of shared laughter and quiet loyalty.",
+        accent_hex="#e6a8d7",
+    ),
+    MarriageMilestone(
+        roman="IV",
+        title="Silver Constellation",
+        min_days=100,
+        next_days=180,
+        tagline="A hundred days charted side by side.",
+        accent_hex="#b8c4f8",
+    ),
+    MarriageMilestone(
+        roman="V",
+        title="Rose-Gold Orbit",
+        min_days=180,
+        next_days=365,
+        tagline="Half a year in sync, steady as starlight.",
+        accent_hex="#efc1a8",
+    ),
+    MarriageMilestone(
+        roman="VI",
+        title="Lunar Chronicle",
+        min_days=365,
+        next_days=730,
+        tagline="An anniversary sealed in Meyaya's permanent archive.",
+        accent_hex="#f6d29f",
+    ),
+    MarriageMilestone(
+        roman="VII",
+        title="Celestial Eternity",
+        min_days=730,
+        next_days=None,
+        tagline="Two years and beyond - a legend of the universe.",
+        accent_hex="#ffe0a3",
+    ),
+)
+
+
+def milestone_for_days(days_together: int) -> MarriageMilestone:
+    """Return the highest milestone reached for a given number of days married."""
+
+    days = max(0, int(days_together))
+    chosen = MARRIAGE_MILESTONES[0]
+    for tier in MARRIAGE_MILESTONES:
+        if days >= tier.min_days:
+            chosen = tier
+        else:
+            break
+    return chosen
+
+
+def format_registry_number(marriage_id: int) -> str:
+    """Format an official Meyaya archive registry serial from the row id."""
+
+    return f"NO. {max(0, int(marriage_id)):05d}"
+
+
+@dataclass(frozen=True, slots=True)
 class MarriageResult:
     marriage_id: int
     user_a_id: int
@@ -50,6 +141,28 @@ class MarriageSummary:
     days_together: int
     next_anniversary: datetime
     days_until_anniversary: int
+
+    @property
+    def registry_number(self) -> str:
+        return format_registry_number(self.marriage_id)
+
+    @property
+    def milestone(self) -> MarriageMilestone:
+        return milestone_for_days(self.days_together)
+
+    @property
+    def upcoming_anniversary_number(self) -> int:
+        return max(1, self.next_anniversary.year - self.married_at.year)
+
+    @property
+    def anniversary_progress_pct(self) -> int:
+        """Percent progress through the current 365-day anniversary cycle (0-100)."""
+        if self.days_until_anniversary <= 0:
+            return 100
+        if self.days_together == 0:
+            return 0
+        elapsed = max(0, 365 - min(365, self.days_until_anniversary))
+        return max(0, min(100, round(elapsed * 100 / 365)))
 
 
 class PendingProposalRegistry:
@@ -223,7 +336,9 @@ class MarriageService:
             anniversary = married_at.replace(year=year)
         except ValueError:
             anniversary = married_at.replace(year=year, day=28)
-        if anniversary.date() < current.date():
+        if anniversary.date() < current.date() or (
+            anniversary.date() == current.date() and married_at.year == current.year
+        ):
             year += 1
             try:
                 anniversary = married_at.replace(year=year)
