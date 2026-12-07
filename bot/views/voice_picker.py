@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import discord
@@ -33,7 +33,14 @@ class VoiceSelect(discord.ui.Select[Any]):
 
 
 class VoicePicker(MeyayaView):
-    def __init__(self, cog: Any, owner_id: int, guild_id: int) -> None:
+    def __init__(
+        self,
+        cog: Any,
+        owner_id: int,
+        guild_id: int,
+        *,
+        on_changed: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         super().__init__(timeout=180)
         self.cog: Any = cog
         self.owner_id = owner_id
@@ -41,6 +48,7 @@ class VoicePicker(MeyayaView):
         self.current: str = cog._voice_for_guild(guild_id)
         self.busy = False
         self.message: discord.Message | None = None
+        self._on_changed = on_changed
         for start in range(0, len(GEMINI_LIVE_VOICES), 15):
             self.add_item(VoiceSelect(self, GEMINI_LIVE_VOICES[start : start + 15], start // 15))
 
@@ -75,6 +83,8 @@ class VoicePicker(MeyayaView):
                     child.disabled = True
             await interaction.edit_original_response(content=result, embed=None, view=self)
             self.stop()
+            if self._on_changed is not None:
+                await self._on_changed()
         except Exception:
             await interaction.followup.send(
                 "The voice change could not finish. Try `voiceset` again.", ephemeral=True

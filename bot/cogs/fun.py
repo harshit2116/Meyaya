@@ -452,6 +452,70 @@ class FunCog(commands.Cog):
             await ctx.send(embed=embed, file=discord.File(BytesIO(gif), filename="duck.gif"),
                            allowed_mentions=discord.AllowedMentions.none())
 
+    @commands.hybrid_command(  # type: ignore[arg-type]
+        name="bounty",
+        aliases=["wanted"],
+        description="Create a One Piece-style Wanted bounty poster with random Berries.",
+    )
+    @app_commands.describe(
+        member="Member to put on the Wanted poster; defaults to you",
+        epithet="Optional short pirate epithet stamped on the poster (up to 28 characters)",
+    )
+    @commands.guild_only()
+    @commands.cooldown(1, 6, commands.BucketType.member)
+    async def bounty(
+        self,
+        ctx: commands.Context[Any],
+        member: discord.Member | None = None,
+        *,
+        epithet: str | None = None,
+    ) -> None:
+        if getattr(ctx, "guild", None) is not None and not await ensure_text_permissions(
+            ctx, "post the bounty poster", require_attach=True
+        ):
+            return
+        target = member or ctx.author
+        clean_epithet = " ".join(epithet.split())[:28].strip() if epithet else None
+        await ctx.defer()
+        async with RenderStatus(ctx, f"🏴‍☠️ Printing **{target.display_name}**'s Marine bounty poster..."):
+            avatar = await self._card_avatar(target, size=512)
+            from bot.services.bounty_card import render_bounty_poster, roll_bounty
+            from bot.views.bounty import BOUNTY_FILENAME, BountyView, build_bounty_embed
+
+            rolled = roll_bounty(target.display_name)
+            png: bytes = await image_work(
+                render_bounty_poster,
+                avatar,
+                target.display_name,
+                rolled,
+                custom_epithet=clean_epithet,
+            )
+            embed = build_bounty_embed(
+                target.display_name,
+                rolled,
+                custom_epithet=clean_epithet,
+            )
+            view = BountyView(
+                bot=self.bot,
+                owner_id=ctx.author.id,
+                display_name=target.display_name,
+                avatar_bytes=avatar,
+                custom_epithet=clean_epithet,
+            )
+            cast(Any, remember_command_result)(
+                ctx,
+                target_id=target.id,
+                target_name=target.display_name,
+                ending=f"{rolled.tier_title} ({rolled.formatted_berries} Berries)",
+                method="Generated a randomized One Piece-style Wanted bounty poster.",
+            )
+            view.message = await ctx.send(
+                embed=embed,
+                file=discord.File(BytesIO(png), filename=BOUNTY_FILENAME),
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+
     @commands.command(  # type: ignore[arg-type]
         cls=RandomShipCommand,
         name="bestiescore",

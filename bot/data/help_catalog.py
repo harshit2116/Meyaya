@@ -108,7 +108,7 @@ COMMAND_ORDER: dict[str, tuple[str, ...]] = {
         "facepalm",
         "cry",
     ),
-    "Fun and Scores": ("samba", "disco", "beatup", "ship", "bestiescore", "rate", "reddit", "duck", "scramble", "mostlikely", "8ball"),
+    "Fun and Scores": ("samba", "disco", "beatup", "bounty", "ship", "bestiescore", "rate", "reddit", "duck", "scramble", "mostlikely", "8ball"),
     "Daily Picks": ("iq", "smart", "dumb", "clown"),
     "Fortune / Tarot": ("fortune", "tarot", "fate"),
     "Fantasy / Profile": ("summon", "guardian", "awaken", "fantasyprofile", "rebirth", "dungeon", "versus", "bossfight"),
@@ -395,6 +395,12 @@ COMMANDS: tuple[HelpCommand, ...] = (
         "Fun and Scores",
     ),
     HelpCommand("duck", "duck [@member]", "Send your avatar, or a member's, into the depths with an animated duck card.", "Fun and Scores"),
+    HelpCommand(
+        "bounty",
+        "bounty [@member] [epithet]",
+        "Generate a One Piece-style Wanted bounty poster with random Berries and an anime ink filter.",
+        "Fun and Scores",
+    ),
     HelpCommand("scramble", "scramble [@member]", "Rebuild a member's avatar in a clickable sliding puzzle before time runs out.", "Fun and Scores"),
     HelpCommand(
         "bestiescore",

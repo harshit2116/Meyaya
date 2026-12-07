@@ -172,6 +172,8 @@ class VoiceChatSession:
         self._voice_usage_started: datetime | None = None
         self._voice_usage_clock: float | None = None
         self._voice_usage_checkpoint_at = 0.0
+        self.active_mood: str = "normal"
+        self.active_energy: int | None = None
         self._loop = asyncio.get_running_loop()
         self._sink = DiscordAudioReceiveSink(self)
         self._last_end_sent_at = 0.0
@@ -196,6 +198,18 @@ class VoiceChatSession:
         if self.voice_client and self.voice_client.channel:
             return int(self.voice_client.channel.id)
         return None
+
+    @property
+    def started_at(self) -> datetime | None:
+        """UTC timestamp when this voice session finished connecting."""
+        return self._voice_usage_started
+
+    @property
+    def elapsed_seconds(self) -> float:
+        """Elapsed wall-clock seconds since this session started."""
+        if self._voice_usage_clock is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._voice_usage_clock)
 
     @property
     def is_active(self) -> bool:
@@ -710,6 +724,18 @@ class VoiceChatSession:
             async with asyncio.timeout(3), cast(Any, self.bot.db_session)() as session:
                 service = MeyayaSystemService(session)
                 lines = await service.voice_prompt_lines(self.guild_id, members)
+                for line in lines:
+                    if line.startswith("Current mood: "):
+                        parts = [seg.strip() for seg in line.split(";")]
+                        mood_val = parts[0].removeprefix("Current mood:").strip()
+                        if mood_val:
+                            self.active_mood = mood_val
+                        for seg in parts[1:]:
+                            if seg.startswith("energy:"):
+                                raw_energy = seg.removeprefix("energy:").split("/", 1)[0].strip()
+                                if raw_energy.isdigit():
+                                    self.active_energy = max(0, min(100, int(raw_energy)))
+                        break
                 lore = await ServerLoreRepository(session).list_current(self.guild_id, limit=12)
                 if lore:
                     lines.append(

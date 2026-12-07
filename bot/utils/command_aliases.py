@@ -22,7 +22,7 @@ SHORT_COMMANDS = {
     "smile": "sm", "blush": "bl", "cheer": "ch", "facepalm": "fpl",
     "dumb": "dm", "smart": "st", "clown": "cl", "ship": "sh",
     "mostlikely": "ml", "rate": "rt", "reddit": "rd",
-    "duck": "dk", "scramble": "sc", "bestiescore": "bs", "8ball": "8b",
+    "duck": "dk", "bounty": "bt", "scramble": "sc", "bestiescore": "bs", "8ball": "8b",
     "samba": "ssm", "beatup": "bu",
     "marry": "my", "marriage": "mg", "renewvows": "rv", "divorce": "dv",
     "showdown": "sw", "excuse": "ex", "survive": "sv", "endgame": "eg",
@@ -34,6 +34,7 @@ SHORT_COMMANDS = {
 
 ALIAS_COMMANDS = {alias: name for name, alias in SHORT_COMMANDS.items()}
 ALIAS_COMMANDS['bestie'] = 'bestiescore'
+ALIAS_COMMANDS['wanted'] = 'bounty'
 
 
 def install_command_aliases(bot: Any) -> None:
@@ -60,4 +61,8 @@ def command_aliases(name: str, bot: Any = None) -> tuple[str, ...]:
         registered = bot.get_command(name)
         return tuple(getattr(registered, "aliases", ()))
     alias = SHORT_COMMANDS.get(name)
-    return ("bestie", alias) if name == "bestiescore" and alias else (alias,) if alias else ()
+    if name == "bestiescore" and alias:
+        return ("bestie", alias)
+    if name == "bounty" and alias:
+        return ("wanted", alias)
+    return (alias,) if alias else ()

@@ -35,6 +35,7 @@ from bot.utils.render_status import (
     missing_voice_permissions,
 )
 from bot.views.voice_picker import VoicePicker
+from bot.views.voice_stage import VoiceStageView
 
 logger = logging.getLogger(__name__)
 VOICECLIP_COOLDOWN_SECONDS = 15.0
@@ -54,6 +55,7 @@ class VoiceLiveCog(commands.Cog):
         self._lifecycle_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
         self._voice_overrides: dict[int, str] = {}
         self._empty_since: dict[int, tuple[tuple[VoiceChatSession, int], float]] = {}
+        self._stage_views: dict[int, VoiceStageView] = {}
 
     async def cog_load(self) -> None:
         self._empty_watch.start()
@@ -75,6 +77,7 @@ class VoiceLiveCog(commands.Cog):
                 if self._sessions.get(guild_id) is session:
                     self._sessions.pop(guild_id, None)
                 self._empty_since.pop(guild_id, None)
+                await self._end_stage_view(guild_id, reason="Session time limit reached.")
                 continue
             channel = getattr(session.voice_client, "channel", None)
             if channel is None or any(not member.bot for member in channel.members):
@@ -100,6 +103,7 @@ class VoiceLiveCog(commands.Cog):
                     continue
                 self._sessions.pop(guild_id, None)
                 self._empty_since.pop(guild_id, None)
+                await self._end_stage_view(guild_id, reason="Channel was empty for 3 minutes.")
         for guild_id in set(self._empty_since) - self._sessions.keys():
             self._empty_since.pop(guild_id, None)
 
@@ -111,6 +115,8 @@ class VoiceLiveCog(commands.Cog):
         for session in list(self._sessions.values()):
             await session.close(reason="voice cog unload")
         self._sessions.clear()
+        for guild_id in list(getattr(self, "_stage_views", ())):
+            await self._end_stage_view(guild_id, reason="Meyaya restarted.")
 
     async def _stop_bgm(self, guild_id: int) -> bool:
         entry = self._bgm_sessions.pop(guild_id, None)
@@ -215,18 +221,12 @@ class VoiceLiveCog(commands.Cog):
             )
             return
 
-        await ctx.defer(ephemeral=True)
+        await ctx.defer()
         async with self._lifecycle_lock(ctx.guild.id):
             existing = self._sessions.get(ctx.guild.id)
             if existing is not None and existing.is_active:
                 if existing.connected_channel_id == channel.id:
-                    await self._send_status(
-                        ctx,
-                        "Meyaya Is Already Listening",
-                        f"I am already connected to **{channel.name}** and ready to speak.",
-                        tone="info",
-                        icon="🎙️",
-                    )
+                    await self._send_stage_panel(ctx, ctx.guild.id, existing)
                     return
                 if not self._is_manager(member):
                     await self._send_status(
@@ -239,9 +239,11 @@ class VoiceLiveCog(commands.Cog):
                     return
                 await existing.close(reason=f"moved by manager {member.id}")
                 self._sessions.pop(ctx.guild.id, None)
+                await self._end_stage_view(ctx.guild.id, reason=f"Moved to #{channel.name}.")
             elif existing is not None:
                 await existing.close(reason="replacing inactive voice session")
                 self._sessions.pop(ctx.guild.id, None)
+                await self._end_stage_view(ctx.guild.id, reason="Starting a fresh session.")
 
             session = self._get_guild_session(ctx.guild.id)
             try:
@@ -262,13 +264,7 @@ class VoiceLiveCog(commands.Cog):
                 )
                 return
 
-        await self._send_status(
-            ctx,
-            "Meyaya Is Listening",
-            f"Connected to **{channel.name}** and ready to speak.",
-            tone="success",
-            icon="🎙️",
-        )
+        await self._send_stage_panel(ctx, ctx.guild.id, session)
 
     @commands.hybrid_command(name="leave", description="End voice chat and disconnect Meyaya.")  # type: ignore[arg-type]
     @commands.guild_only()
@@ -292,6 +288,7 @@ class VoiceLiveCog(commands.Cog):
             await session.close(reason=f"leave requested by user {ctx.author.id}")
             if self._sessions.get(ctx.guild.id) is session:
                 self._sessions.pop(ctx.guild.id, None)
+            await self._end_stage_view(ctx.guild.id, reason="Disconnected safely.")
         await self._send_status(
             ctx,
             "Voice Chat Ended",
@@ -412,6 +409,7 @@ class VoiceLiveCog(commands.Cog):
         await ctx.defer(ephemeral=True)
         if mode != "status":
             await session.set_listening(mode == "on")
+            await self._refresh_stage_view(ctx.guild.id)
         await ctx.send(
             f"Microphone listening is **{'on' if session.listening_enabled else 'off'}**. You can still use `voice <message>`.",
             ephemeral=True,
@@ -478,6 +476,7 @@ class VoiceLiveCog(commands.Cog):
                     if self._sessions.get(guild_id) is replacement:
                         self._sessions.pop(guild_id, None)
                 return f"Voice saved as **{selected}**, but reconnecting failed. Try `join` again."
+            await self._refresh_stage_view(guild_id, replacement)
             return f"Reconnected with **{selected}**. Microphone listening is **{'on' if listening else 'off'}**."
 
     @commands.hybrid_command(  # type: ignore[arg-type]
@@ -1098,6 +1097,53 @@ class VoiceLiveCog(commands.Cog):
             icon="🎵",
         )
 
+    async def _send_stage_panel(
+        self,
+        ctx: commands.Context[Any],
+        guild_id: int,
+        session: VoiceChatSession,
+    ) -> None:
+        stage_views = getattr(self, "_stage_views", None)
+        if stage_views is None:
+            stage_views = {}
+            self._stage_views = stage_views
+        previous = stage_views.pop(guild_id, None)
+        if previous is not None and not previous._ended:
+            previous._disable_all()
+            previous.stop()
+            if previous.message is not None:
+                try:
+                    await previous.message.edit(view=previous)
+                except discord.HTTPException:
+                    pass
+        view = VoiceStageView(self, guild_id, session)
+        view.message = await ctx.send(
+            embed=view.current_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        stage_views[guild_id] = view
+
+    async def _refresh_stage_view(
+        self,
+        guild_id: int,
+        new_session: VoiceChatSession | None = None,
+    ) -> None:
+        stage_views = getattr(self, "_stage_views", None)
+        if not stage_views:
+            return
+        view = stage_views.get(guild_id)
+        if view is not None:
+            await view.refresh_live(new_session)
+
+    async def _end_stage_view(self, guild_id: int, *, reason: str) -> None:
+        stage_views = getattr(self, "_stage_views", None)
+        if not stage_views:
+            return
+        view = stage_views.pop(guild_id, None)
+        if view is not None:
+            await view.mark_ended(reason=reason)
+
     @staticmethod
     async def _send_status(
         ctx: commands.Context[Any],
@@ -1148,6 +1194,7 @@ class VoiceLiveCog(commands.Cog):
                 await observed_session.close(reason="Discord reported bot voice disconnect")
                 if self._sessions.get(guild.id) is observed_session:
                     self._sessions.pop(guild.id, None)
+                await self._end_stage_view(guild.id, reason="Disconnected from voice.")
 
 
 async def setup(bot: MeyayaBot) -> None:
