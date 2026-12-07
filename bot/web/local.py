@@ -13,7 +13,11 @@ from sqlalchemy import select, union
 from bot.config.settings import Settings
 from bot.database.session import build_async_engine, build_session_factory
 from bot.models.guild_settings import GuildSettings
-from bot.services.guild_identity import remember_identity, saved_identities
+from bot.services.guild_identity import (
+    remember_identity,
+    saved_identities,
+    saved_server_snapshot,
+)
 from bot.models.usage import GuildUsage
 from bot.models.request_log import RequestLog
 from bot.models.voice_summary import VoiceSummary
@@ -137,13 +141,24 @@ class LocalBackend:
         except (ClientError, TimeoutError, ValueError, KeyError, TypeError):
             return None
 
+    async def _load_saved_snapshot(self, guild_id):
+        try:
+            snapshot = await saved_server_snapshot(self.db_session, guild_id)
+        except Exception:
+            return None
+        return snapshot if isinstance(snapshot, dict) else None
+
     async def server_details(self, guild_id, *, summary=False):
         """Bounded on-demand reads including one 50-member page; no gateway."""
         saved = self._saved_identities.get(guild_id)
         if guild_id not in self._guild_names and guild_id in self.guilds_by_id:
-            identity = saved or dict(id=str(guild_id), name=self.guilds_by_id[guild_id].name, owner_id=None, owner_name=None)
-            return dict(identity, stale=True, source='Last-known server identity', available=False,
-                        member_preview_error='Meyaya is no longer in this server. Saved records remain available.')
+            snapshot = await self._load_saved_snapshot(guild_id)
+            identity = snapshot or saved or dict(id=str(guild_id), name=self.guilds_by_id[guild_id].name, owner_id=None, owner_name=None)
+            source = 'Saved server snapshot' if identity.get('snapshot_at') else 'Last-known server identity'
+            extra = {} if identity.get('member_preview') else {
+                'member_preview_error': 'Meyaya is no longer in this server. Saved records remain available.'
+            }
+            return dict(identity, stale=True, source=source, available=False, **extra)
         if summary and not hasattr(self, '_summary_lock'):
             self._summary_lock = asyncio.Lock()
         async with self._summary_lock if summary else self._details_lock:
@@ -185,9 +200,12 @@ class LocalBackend:
                     owner = await get(f'users/{data["owner_id"]}') if data.get('owner_id') else None
                     members = None if summary else await get(f'guilds/{guild_id}/members', params={'limit': '200'})
                 details = rest_server_info(data, channels, owner)
-                await remember_identity(self.db_session, details)
-                self._saved_identities[guild_id] = {key: details.get(key) for key in ('id', 'name', 'owner_id', 'owner_name', 'icon_url')}
                 details['member_preview'] = rest_member_preview(members, data.get('roles')) if members is not None else None
+                await remember_identity(self.db_session, details)
+                self._saved_identities[guild_id] = {
+                    key: details.get(key)
+                    for key in ('id', 'name', 'owner_id', 'owner_name', 'icon_url', 'members')
+                }
                 if members is None and not summary:
                     details['member_preview_error'] = 'Member list unavailable. Check bot access and Server Members Intent.'
                 details.update(source='Discord REST (5-minute cache)', fetched_at=time.time(),
@@ -203,6 +221,10 @@ class LocalBackend:
                     cache[guild_id] = (time.monotonic() + 30, dict(cached[1], stale=True))
                     return dict(cached[1], stale=True)
                 if saved:
+                    snapshot = await self._load_saved_snapshot(guild_id)
+                    if snapshot:
+                        source = 'Saved server snapshot' if snapshot.get('snapshot_at') else 'Last-known server identity'
+                        return dict(snapshot, stale=True, source=source, available=False)
                     return dict(saved, stale=True, source='Last-known server identity', available=False)
                 raise web.HTTPServiceUnavailable(text='Discord metadata temporarily unavailable; retry shortly.') from None
 
@@ -257,7 +279,12 @@ class LocalDashboard(Dashboard):
             summary = self.bot._summary_cache.get(gid, (0, {}))[1]
             saved = self.bot._saved_identities.get(gid, {})
             rows.append(dict(id=str(gid), name=guild.name, local=True, available=gid in self.bot._guild_names,
-                members=metadata.get('approximate_member_count'), members_approximate=True,
+                members=(
+                    metadata.get('approximate_member_count')
+                    if metadata.get('approximate_member_count') is not None
+                    else saved.get('members')
+                ),
+                members_approximate=True,
                 owner_id=details.get('owner_id') or summary.get('owner_id') or saved.get('owner_id'),
                 owner_name=details.get('owner_name') or summary.get('owner_name') or saved.get('owner_name'),
                 icon_url=rest_server_info(dict(metadata, id=str(gid))).get('icon_url') or saved.get('icon_url'),

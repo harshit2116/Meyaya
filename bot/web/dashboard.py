@@ -16,7 +16,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from bot.logging.telemetry import operations as operational_telemetry
 from bot.models.guild_settings import GuildSettings
-from bot.services.guild_identity import saved_identities
+from bot.services.guild_identity import (
+    remember_identity,
+    saved_identities,
+    saved_server_snapshot,
+)
 from bot.models.memory import BotMemory, MemoryStatus
 from bot.models.meyaya_state import MeyayaUserState
 from bot.web.cache import AsyncTTLCache
@@ -346,6 +350,21 @@ class Dashboard:
         identities = await self._identities()
         return identities.get(guild_id)
 
+    async def _saved_server_details(self, guild_id):
+        snapshot = None
+        if hasattr(self.bot, "db_session"):
+            try:
+                snapshot = await saved_server_snapshot(self.bot.db_session, guild_id)
+            except (SQLAlchemyError, AttributeError, TypeError):
+                snapshot = None
+        if snapshot:
+            source = "Saved server snapshot" if snapshot.get("snapshot_at") else "Last-known server identity"
+            return dict(snapshot, stale=True, available=False, source=source)
+        saved = await self._saved_server(guild_id)
+        if saved:
+            return dict(saved, stale=True, available=False, source="Last-known server identity")
+        return None
+
     async def _known_server(self, guild_id):
         return self.bot.get_guild(guild_id) is not None or await self._saved_server(guild_id) is not None
 
@@ -373,6 +392,7 @@ class Dashboard:
         for gid, identity in saved.items():
             if gid not in live_ids:
                 rows.append(dict(identity, membership='removed', available=False,
+                    readable_channels=None, monitored_channels=None, can_timeout=False,
                     prefix='uwu', autoresponder=False, limit=limits.get(gid, 40), exempt=False, model_success_rate=0, model_failures=0, model_average_latency_ms=None, model_tokens=0,
                     **usage.get(gid, dict(today_chats=0, today_commands=0, week_chats=0, week_commands=0))))
         for row in rows:
@@ -461,9 +481,9 @@ class Dashboard:
             raise web.HTTPBadRequest(text="Invalid server ID") from None
         guild = self.bot.get_guild(guild_id)
         if guild is None:
-            saved = await self._saved_server(guild_id)
+            saved = await self._saved_server_details(guild_id)
             if saved:
-                return web.json_response(dict(saved, stale=True, available=False, source='Last-known server identity'))
+                return web.json_response(saved)
             raise web.HTTPNotFound(text="Server not found")
         info = cached_server_info(guild)
         await self._fill_owner(info, guild)
@@ -471,6 +491,11 @@ class Dashboard:
             info.update(await self._member_preview(guild))
         else:
             info.update(member_preview=cached_member_preview(guild.members), member_preview_lazy=True)
+        if hasattr(self.bot, "db_session"):
+            try:
+                await remember_identity(self.bot.db_session, info)
+            except (SQLAlchemyError, AttributeError, TypeError):
+                pass
         return web.json_response(info)
 
     async def _fill_owner(self, info, guild):
@@ -500,9 +525,9 @@ class Dashboard:
             raise web.HTTPBadRequest(text='Invalid server ID') from None
         guild = self.bot.get_guild(guild_id)
         if guild is None:
-            saved = await self._saved_server(guild_id)
+            saved = await self._saved_server_details(guild_id)
             if saved:
-                return web.json_response(dict(saved, stale=True, available=False, source='Last-known server identity'))
+                return web.json_response(saved)
             raise web.HTTPNotFound(text='Server not found')
         info = {'id': str(guild.id), 'name': guild.name, 'owner_id': str(guild.owner_id),
                 'owner_name': guild.owner.display_name if guild.owner else None,

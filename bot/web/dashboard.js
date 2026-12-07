@@ -95,7 +95,11 @@ const channelTypes = {0: "Text", 2: "Voice", 4: "Category", 5: "Announcements", 
 
 function renderServerDetails(target, data) {
     target.replaceChildren();
-  if (data.stale) target.append(element("p", "Last-known information. Live Discord details are unavailable; saved records are retained.", "details"));
+  if (data.stale) {
+    target.append(element("p", data.snapshot_at
+      ? "Saved server snapshot. Live Discord details are unavailable; permanent server records are retained."
+      : "Last-known information. Live Discord details are unavailable; saved records are retained.", "details"));
+  }
   const facts = element("div", undefined, "metrics server-facts");
   const channelName = id => id ? `${data.channels?.find(c => c.id === id)?.name || "Channel"} (${id})` : "Not set";
   for (const [label, value] of [
@@ -128,7 +132,7 @@ function renderServerDetails(target, data) {
     }
   }
   drawMembers(data);
-  let memberLoading = false, membersLoaded = !data.member_preview_lazy;
+  let memberLoading = false, membersLoaded = !data.member_preview_lazy || Boolean(data.stale);
   memberSection.addEventListener("toggle", async () => {
     if (!memberSection.open || membersLoaded || memberLoading || !data.id) return;
     memberLoading = true;
@@ -162,8 +166,13 @@ function renderServerDetails(target, data) {
     section.append(list); target.append(section);
   }
   if (data.bot_permissions) target.append(element("p", `Bot server permissions: ${data.bot_permissions.join(", ") || "None"}`, "details"));
-  const status = [data.source, data.fetched_at ? `Fetched ${new Date(data.fetched_at * 1000).toLocaleString()}` : null,
-    data.partial ? "Some fields unavailable to the bot" : null, data.stale ? "Showing previous data; Discord refresh failed" : null].filter(Boolean);
+  const status = [
+    data.source,
+    data.fetched_at ? `Fetched ${new Date(data.fetched_at * 1000).toLocaleString()}` : null,
+    data.snapshot_at ? `Snapshot saved ${new Date(data.snapshot_at).toLocaleString()}` : null,
+    data.partial ? "Some fields unavailable to the bot" : null,
+    data.stale && !data.snapshot_at ? "Showing previous data; Discord refresh failed" : null,
+  ].filter(Boolean);
   target.append(element("p", status.join(" · "), "details"));
 }
 
@@ -325,7 +334,11 @@ function renderServerUsage(target, server) {
       card.append(metrics, element("p", "Discord metadata is fetched on demand. Process counters are available on the hosted dashboard. Settings apply on the updated host within 60 seconds.", "details"));
     } else {
     metrics.append(metric("Members", server.members ?? "Unknown"), metric("Commands today", server.today_commands), metric("Meyaya replies / 7 days", server.week_chats), metric("Commands / 7 days", server.week_commands), metric("Response success", `${server.model_success_rate}%`), metric("Failed responses", server.model_failures), metric("Average latency", server.model_average_latency_ms === null ? "No data" : `${server.model_average_latency_ms} ms`), metric("Tokens this process", (server.model_tokens ?? 0).toLocaleString())); card.append(metrics);
-    card.append(element("p", `${server.available ? "Available" : "Unavailable"} - ${server.readable_channels} readable - ${server.monitored_channels} monitored - Timeout: ${server.can_timeout ? "yes" : "no"}`, "details"));
+    if (server.membership === "removed" || server.readable_channels === null || server.readable_channels === undefined) {
+      card.append(element("p", "Removed from server - Saved records retained", "details"));
+    } else {
+      card.append(element("p", `${server.available ? "Available" : "Unavailable"} - ${server.readable_channels} readable - ${server.monitored_channels ?? 0} monitored - Timeout: ${server.can_timeout ? "yes" : "no"}`, "details"));
+    }
     card.append(element("p", `Voice ${server.voice_active ? "connected" : "disconnected"}`, "details"));
     }
     const voiceTime = element("div", undefined, "metrics");

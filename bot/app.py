@@ -721,8 +721,16 @@ class MeyayaBot(commands.Bot):
             except SQLAlchemyError:
                 logger.warning("Could not refresh owner dashboard settings; retrying next minute")
 
-    async def _remember_guild_identity(self, guild: discord.Guild, *, membership: bool = True) -> None:
+    async def _remember_guild_identity(
+        self,
+        guild: discord.Guild,
+        *,
+        membership: bool = True,
+        fetch_members_if_sparse: bool = False,
+    ) -> None:
         from bot.services.guild_identity import remember_identity
+        from bot.web.server_info import cached_member_preview, cached_server_info
+
         owner: discord.Member | discord.User | None = guild.owner or (
             self.get_user(guild.owner_id) if guild.owner_id is not None else None
         )
@@ -731,11 +739,46 @@ class MeyayaBot(commands.Bot):
                 owner = await self.fetch_user(guild.owner_id)
             except discord.HTTPException:
                 pass
+
+        info = cached_server_info(guild)
+        if owner is not None:
+            info["owner_name"] = info.get("owner_name") or owner.display_name
+            info["owner_username"] = info.get("owner_username") or owner.name
+
+        members_list: list[Any] = list(guild.members)
+        human_count = sum(not m.bot for m in members_list)
+        if (
+            fetch_members_if_sparse
+            and membership
+            and human_count < 50
+            and (guild.member_count or 0) > len(members_list)
+        ):
+            try:
+                async with asyncio.timeout(3):
+                    members_list = [member async for member in guild.fetch_members(limit=100)]
+            except (discord.HTTPException, discord.ClientException, TimeoutError):
+                pass
+        info["member_preview"] = cached_member_preview(members_list)
+
+        permissions = guild.me.guild_permissions if guild.me else None
+        monitor: Any = self.get_cog("MonitorCog")
+        info["readable_channels"] = len(
+            [
+                channel
+                for channel in guild.text_channels
+                if guild.me and channel.permissions_for(guild.me).view_channel
+            ]
+        )
+        info["monitored_channels"] = monitor.monitored_channel_count(guild) if monitor else 0
+        info["can_timeout"] = bool(permissions and permissions.moderate_members)
+
         try:
-            await remember_identity(self.db_session, dict(id=str(guild.id), name=guild.name,
-                owner_id=guild.owner_id, owner_name=owner.display_name if owner else None,
-                icon_url=str(guild.icon.url) if guild.icon else None), membership=membership,
-                joined_at=guild.me.joined_at if guild.me else None)
+            await remember_identity(
+                self.db_session,
+                info,
+                membership=membership,
+                joined_at=guild.me.joined_at if guild.me else None,
+            )
         except SQLAlchemyError:
             logger.warning("Could not save server identity for guild=%s", guild.id)
 
@@ -760,7 +803,7 @@ class MeyayaBot(commands.Bot):
             await cast(Any, apply_guild_name_style)(self, guild)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        await self._remember_guild_identity(guild)
+        await self._remember_guild_identity(guild, fetch_members_if_sparse=True)
         if self.is_ready():
             from bot.services.bot_profile_style import apply_guild_name_style
 
