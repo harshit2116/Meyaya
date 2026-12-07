@@ -12,6 +12,7 @@ from bot.services.gemini_keys import GeminiKeyPool, GeminiPooledService
 from bot.services.llm import LLMProvider
 from bot.services.model_router import ModelRouter, ModelTier
 from bot.services.model_quota import ModelQuota
+from bot.services.openai_compat import OpenAICompatibleService
 
 
 def create_llm_provider(
@@ -99,12 +100,29 @@ def create_llm_provider(
     ]
     light_providers = [build(model, thinking_level='minimal') for model in dict.fromkeys(light_models)]
     fallback = build(settings.gemini_fallback_model, thinking_level='minimal') if settings.gemini_fallback_model else None
+    ultimate_fallbacks: list[LLMProvider] = []
+    fallback_key = getattr(settings, 'fallback_llm_api_key', '').strip()
+    fallback_url = getattr(settings, 'fallback_llm_base_url', '').strip()
+    if fallback_key and fallback_url.startswith('https://'):
+        ultimate_models = [
+            model.strip()
+            for model in (
+                getattr(settings, 'fallback_llm_model', ''),
+                *getattr(settings, 'fallback_llm_fallback_models', ()),
+            )
+            if isinstance(model, str) and model.strip()
+        ]
+        for model in dict.fromkeys(ultimate_models):
+            ultimate_fallbacks.append(
+                OpenAICompatibleService(fallback_key, fallback_url, model, http_session)
+            )
     router = ModelRouter(
         providers,
         guard=guard,
         fallback=fallback,
         tier_fallbacks=tier_fallbacks,
         light_providers=light_providers,
+        ultimate_fallbacks=ultimate_fallbacks,
     )
     router.key_pool = pool
     return router

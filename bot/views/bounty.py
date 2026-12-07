@@ -107,6 +107,8 @@ class BountyView(MeyayaView):
         async with self._lock:
             self._last_reroll = time.monotonic()
             await interaction.response.defer()
+            file: discord.File | None = None
+            previous = (self._card_content, list(self._card_embeds), list(self._card_media))
             try:
                 bounty = roll_bounty(self.display_name)
                 png = await image_work(
@@ -116,24 +118,29 @@ class BountyView(MeyayaView):
                     bounty,
                     custom_epithet=self.custom_epithet,
                 )
-            except Exception:
-                logger.exception("Failed to re-roll bounty poster")
-                await interaction.followup.send(
-                    "Could not print a fresh bounty poster right now. Try again shortly.",
-                    ephemeral=True,
+                embed = build_bounty_embed(
+                    self.display_name,
+                    bounty,
+                    custom_epithet=self.custom_epithet,
                 )
-                return
-
-            embed = build_bounty_embed(
-                self.display_name,
-                bounty,
-                custom_epithet=self.custom_epithet,
-            )
-            file = discord.File(BytesIO(png), filename=BOUNTY_FILENAME)
-            msg = self.message or interaction.message
-            if msg is not None:
+                file = discord.File(BytesIO(png), filename=BOUNTY_FILENAME)
+                self.message = await interaction.edit_original_response(
+                    embed=embed,
+                    attachments=[file],
+                    view=self,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except Exception:
+                self.present(content=previous[0], embeds=previous[1], media=previous[2])
+                logger.exception("Failed to re-roll bounty poster")
                 with suppress(discord.HTTPException):
-                    await msg.edit(embed=embed, attachments=[file], view=self)
+                    await interaction.followup.send(
+                        "Could not print a fresh bounty poster right now. Try again shortly.",
+                        ephemeral=True,
+                    )
+            finally:
+                if file is not None:
+                    file.close()
 
     async def on_timeout(self) -> None:
         self._disable()

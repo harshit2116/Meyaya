@@ -102,6 +102,17 @@ class Settings(BaseSettings):
     voice_session_minutes: int = Field(default=10, ge=1, le=60, alias="VOICE_SESSION_MINUTES")
     voice_summaries_enabled: bool = Field(default=True, alias="VOICE_SUMMARIES_ENABLED")
     gemini_fallback_model: str = Field(default="gemini-3.1-flash-lite", alias="GEMINI_FALLBACK_MODEL")
+    fallback_llm_api_key: str = Field(default="", alias="FALLBACK_LLM_API_KEY")
+    fallback_llm_base_url: str = Field(
+        default="https://api.groq.com/openai/v1", alias="FALLBACK_LLM_BASE_URL"
+    )
+    fallback_llm_model: str = Field(
+        default="llama-3.3-70b-versatile", alias="FALLBACK_LLM_MODEL"
+    )
+    fallback_llm_fallback_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["llama-3.1-8b-instant"],
+        alias="FALLBACK_LLM_FALLBACK_MODELS",
+    )
     gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
     gemini_fast_model: str = Field(default="gemini-3.1-flash-lite", alias="GEMINI_FAST_MODEL")
     gemini_light_model: str = Field(default="gemma-4-26b-a4b-it", alias="GEMINI_LIGHT_MODEL")
@@ -207,6 +218,7 @@ class Settings(BaseSettings):
         "gemini_reasoning_fallback_models",
         "gemini_grounded_fallback_models",
         "gemini_tts_fallback_models",
+        "fallback_llm_fallback_models",
         mode="before",
     )
     @classmethod

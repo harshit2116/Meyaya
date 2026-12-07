@@ -73,6 +73,7 @@ class ModelRouter(LLMProvider):
         fallback: LLMProvider | None = None,
         tier_fallbacks: Mapping[ModelTier, Sequence[LLMProvider]] | None = None,
         light_providers: Sequence[LLMProvider] | None = None,
+        ultimate_fallbacks: Sequence[LLMProvider] | None = None,
     ) -> None:
         required = {ModelTier.FAST, ModelTier.BALANCED, ModelTier.REASONING, ModelTier.GROUNDED}
         missing = required.difference(providers)
@@ -85,6 +86,7 @@ class ModelRouter(LLMProvider):
             tier: tuple(items) for tier, items in (tier_fallbacks or {}).items()
         }
         self.light_providers: tuple[LLMProvider, ...] = tuple(light_providers or ())
+        self.ultimate_fallbacks: tuple[LLMProvider, ...] = tuple(ultimate_fallbacks or ())
         self.key_pool: Any = None
 
     @staticmethod
@@ -227,38 +229,56 @@ class ModelRouter(LLMProvider):
         raw_candidates.append(fallback)
         if fallback is not self.providers[fallback_tier]:
             raw_candidates.append(self.providers[fallback_tier])
+        ultimate_ids = {self._provider_identity(item) for item in self.ultimate_fallbacks}
+        if self.ultimate_fallbacks:
+            raw_candidates.extend(self.ultimate_fallbacks)
         candidates = self._dedupe_candidates(raw_candidates)
 
         budget = timeout_seconds if timeout_seconds is not None else 20.0
+        reserve_for_ultimate = 4.5 if self.ultimate_fallbacks and budget >= 14.0 else 0.0
         started = asyncio.get_running_loop().time()
         last_result: str | None = None
         for index, candidate in enumerate(candidates):
             remaining = budget - (asyncio.get_running_loop().time() - started)
             if remaining <= 0:
                 break
+            is_ultimate = self._provider_identity(candidate) in ultimate_ids
+            has_ultimate_ahead = (not is_ultimate) and any(
+                self._provider_identity(later) in ultimate_ids for later in candidates[index + 1 :]
+            )
+            usable = max(0.0, remaining - reserve_for_ultimate) if has_ultimate_ahead else remaining
+            if has_ultimate_ahead and usable < 1.2:
+                # Preserve the reserved rescue window for the ultimate fallback provider.
+                continue
             if len(candidates) == 1:
-                candidate_budget = remaining
+                candidate_budget = usable
             elif index == 0:
-                # Cap interactive chat primary at 7s when a fast fallback exists so a
+                # Cap interactive chat primary at 6-7s when a fast fallback exists so a
                 # stalled primary model never traps members for 14+ seconds.
                 if feature == "chat" and budget <= 20.0:
-                    candidate_budget = min(remaining, 7.0)
+                    candidate_budget = min(usable, 6.0 if has_ultimate_ahead else 7.0)
                 else:
                     # Cap primary below half on long multi-fallback budgets so a slow
                     # 503 on model 1 cannot starve every fallback model to 2-3 seconds.
                     primary_share = 0.45 if budget >= 25.0 and len(candidates) > 2 else 0.70
-                    candidate_budget = min(remaining, budget * primary_share)
+                    candidate_budget = min(usable, budget * primary_share)
+            elif is_ultimate:
+                remaining_ultimate = sum(
+                    1 for later in candidates[index:] if self._provider_identity(later) in ultimate_ids
+                )
+                candidate_budget = usable / max(1, remaining_ultimate)
             elif budget >= 15.0:
-                candidate_budget = min(remaining, max(12.0, remaining * 0.65))
+                candidate_budget = min(usable, max(6.0, usable * 0.60) if has_ultimate_ahead else max(12.0, usable * 0.65))
             else:
-                candidate_budget = remaining / max(1, len(candidates) - index)
+                candidate_budget = usable / max(1, len(candidates) - index)
             if index > 0:
                 event(
                     "llm_route_fallback",
                     reason="selected_model_unavailable",
                     from_tier=tier.value,
                     from_model=getattr(candidates[index - 1], "model", None),
-                    to_tier=fallback_tier.value,
+                    to_tier="ultimate_fallback" if is_ultimate else fallback_tier.value,
+                    to_provider=getattr(candidate, "provider_name", None),
                     to_model=getattr(candidate, "model", None),
                 )
             try:
