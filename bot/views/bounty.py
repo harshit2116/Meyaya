@@ -28,25 +28,12 @@ def build_bounty_embed(
     *,
     custom_epithet: str | None = None,
 ) -> discord.Embed:
-    """Build the compact V2 companion card paired with the rendered Wanted poster."""
+    """Build the clean V2 card showing only the Wanted Poster title and full poster."""
+    _ = custom_epithet
     safe_name = discord.utils.escape_markdown(display_name[:60])
-    epithet = (
-        discord.utils.escape_markdown(" ".join(custom_epithet.split())[:28])
-        if custom_epithet
-        else bounty.epithet
-    )
-    poster_alias = (
-        f"**{discord.utils.escape_markdown(bounty.pirate_name)}** · "
-        if bounty.pirate_name
-        else ""
-    )
     embed = meyaya_embed(
-        f"{safe_name}'s Bounty Poster",
-        (
-            f"{poster_alias}**{bounty.tier_title}** · *\"{epithet}\"*\n"
-            f"Bounty: **฿ {bounty.formatted_berries}** · **{bounty.condition}**\n\n"
-            f"-# {bounty.verdict}"
-        ),
+        f"{safe_name}'s Wanted Poster",
+        None,
         color=bounty.accent_color,
         icon="🏴‍☠️",
     )

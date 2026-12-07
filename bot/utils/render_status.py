@@ -10,6 +10,7 @@ from typing import Any
 
 import discord
 
+from bot.utils.application_emojis import loading_emoji
 from bot.utils.components_v2 import MeyayaView, _delivering
 
 logger = logging.getLogger(__name__)
@@ -67,14 +68,25 @@ def format_missing_permissions(missing: list[str], channel_name: str, purpose: s
 
 
 class RenderStatus:
-    """Single-message live stage progress indicator that cleans itself up after delivery."""
+    """Single-message emoji-only loading indicator using Meyaya's 3 loading emojis."""
 
-    def __init__(self, ctx: Any, initial_text: str) -> None:
+    def __init__(self, ctx: Any, initial_text: str = "") -> None:
         self.ctx = ctx
         self._initial_text = initial_text
         self._prefix_message: Any = None
         self._used_slash_edit = False
         self._closed = False
+        self._shown_emoji: str | None = None
+
+    def _resolve_loading_emoji(self) -> str | None:
+        if self._shown_emoji is not None:
+            return self._shown_emoji
+        bot = getattr(self.ctx, "bot", None)
+        emoji = loading_emoji(bot) if bot is not None else None
+        if emoji is None:
+            return None
+        self._shown_emoji = str(emoji)
+        return self._shown_emoji
 
     async def __aenter__(self) -> RenderStatus:
         loader = getattr(self.ctx, "_meyaya_loader", None)
@@ -88,9 +100,15 @@ class RenderStatus:
     async def __aexit__(self, *args: object) -> None:
         await self.finish()
 
-    async def update(self, text: str) -> None:
-        """Show or edit the single live status line without raising on Discord hiccups."""
-        if self._closed or not text:
+    async def update(self, text: str = "") -> None:
+        """Display one of Meyaya's 3 animated loading emojis with zero text."""
+        _ = text
+        if self._closed:
+            return
+        if self._used_slash_edit or self._prefix_message is not None:
+            return
+        emoji_str = self._resolve_loading_emoji()
+        if not emoji_str:
             return
         interaction = getattr(self.ctx, "interaction", None)
         if interaction is not None:
@@ -100,7 +118,7 @@ class RenderStatus:
                 try:
                     await asyncio.wait_for(
                         edit_orig(
-                            content=text,
+                            content=emoji_str,
                             allowed_mentions=discord.AllowedMentions.none(),
                         ),
                         timeout=4,
@@ -113,29 +131,13 @@ class RenderStatus:
             return
 
         channel = getattr(self.ctx, "channel", None)
-        if self._prefix_message is not None:
-            token = _delivering.set(True)
-            try:
-                await asyncio.wait_for(
-                    self._prefix_message.edit(
-                        content=text,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    ),
-                    timeout=4,
-                )
-            except Exception as exc:
-                logger.debug("Prefix render status edit skipped: %s", type(exc).__name__)
-            finally:
-                _delivering.reset(token)
-            return
-
         send_fn = getattr(channel, "send", None)
         if callable(send_fn):
             token = _delivering.set(True)
             try:
                 self._prefix_message = await asyncio.wait_for(
                     send_fn(
-                        content=text,
+                        content=emoji_str,
                         allowed_mentions=discord.AllowedMentions.none(),
                     ),
                     timeout=4,
@@ -223,8 +225,10 @@ class RetryRenderView(MeyayaView):
         self._consumed = True
         self._button.disabled = True
         self.stop()
+        emoji = loading_emoji(self._bot)
+        retry_content = str(emoji) if emoji is not None else "🔄"
         with suppress(Exception):
-            await interaction.response.edit_message(content="🔄 Retrying...", view=None)
+            await interaction.response.edit_message(content=retry_content, view=None)
         if not interaction.response.is_done():
             with suppress(Exception):
                 await interaction.response.defer(ephemeral=True)

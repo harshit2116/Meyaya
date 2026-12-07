@@ -16,8 +16,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 from bot.services.aura_archive import _asset
 from bot.services.card_renderer import CardFont, font
 
-POSTER_SIZE = (960, 1360)
-PHOTO_BOX = (116, 266, 844, 790)  # 728 x 524
+POSTER_SIZE = (900, 1260)
+PHOTO_BOX = (82, 238, 818, 768)  # 736 x 530
 PHOTO_SIZE = (PHOTO_BOX[2] - PHOTO_BOX[0], PHOTO_BOX[3] - PHOTO_BOX[1])
 
 INK = "#392921"
@@ -492,61 +492,57 @@ def _apply_one_piece_filter(avatar_bytes: bytes, fallback_name: str) -> Image.Im
 
 @lru_cache(maxsize=1)
 def _base_poster() -> Image.Image:
-    """Build the cached aged parchment poster frame with WANTED, scrolls, and MARINE."""
+    """Build the cached full-bleed aged parchment poster with WANTED, scrolls, and MARINE."""
     w, h = POSTER_SIZE
-    canvas = Image.new("RGBA", (w, h), MATTE_BG)
 
-    # Aged parchment body with subtle vertical gradient + organic paper grain
-    px0, py0, px1, py1 = 34, 34, w - 34, h - 66
-    pw, ph = px1 - px0, py1 - py0
-    strip = Image.new("RGB", (1, ph))
+    # Full-bleed aged parchment body (fills the entire Discord card edge-to-edge)
+    strip = Image.new("RGB", (1, h))
     strip.putdata(
         [
             (
-                round(PARCHMENT_TOP[0] + (PARCHMENT_BOT[0] - PARCHMENT_TOP[0]) * (y / max(1, ph - 1))),
-                round(PARCHMENT_TOP[1] + (PARCHMENT_BOT[1] - PARCHMENT_TOP[1]) * (y / max(1, ph - 1))),
-                round(PARCHMENT_TOP[2] + (PARCHMENT_BOT[2] - PARCHMENT_TOP[2]) * (y / max(1, ph - 1))),
+                round(PARCHMENT_TOP[0] + (PARCHMENT_BOT[0] - PARCHMENT_TOP[0]) * (y / max(1, h - 1))),
+                round(PARCHMENT_TOP[1] + (PARCHMENT_BOT[1] - PARCHMENT_TOP[1]) * (y / max(1, h - 1))),
+                round(PARCHMENT_TOP[2] + (PARCHMENT_BOT[2] - PARCHMENT_TOP[2]) * (y / max(1, h - 1))),
             )
-            for y in range(ph)
+            for y in range(h)
         ]
     )
-    paper = strip.resize((pw, ph))
-    paper = ImageChops.soft_light(paper, _parchment_grain((pw, ph)).convert("RGB"))
+    paper = strip.resize((w, h))
+    paper = ImageChops.soft_light(paper, _parchment_grain((w, h)).convert("RGB"))
 
-    # Subtle aged border darkening around parchment edges
-    edge_mask = Image.new("L", (pw, ph), 255)
+    # Subtle aged darkening around the parchment edges
+    edge_mask = Image.new("L", (w, h), 255)
     edraw = ImageDraw.Draw(edge_mask)
-    edraw.rectangle((0, 0, pw - 1, ph - 1), outline=196, width=26)
+    edraw.rectangle((0, 0, w - 1, h - 1), outline=196, width=26)
     edge_mask = edge_mask.filter(ImageFilter.GaussianBlur(18))
-    aged_rim = Image.new("RGB", (pw, ph), (174, 152, 122))
-    paper = Image.composite(paper, aged_rim, edge_mask)
-    canvas.paste(paper.convert("RGBA"), (px0, py0))
+    aged_rim = Image.new("RGB", (w, h), (174, 152, 122))
+    canvas = Image.composite(paper, aged_rim, edge_mask).convert("RGBA")
 
     draw = ImageDraw.Draw(canvas)
-    # Thin outer ink rim + authentic hand-drawn parchment edge distress hash lines
-    draw.rectangle((px0, py0, px1, py1), outline=INK_DARK, width=3)
+    # Crisp thin outer ink border + authentic hand-drawn parchment edge distress hash lines
+    draw.rectangle((0, 0, w - 1, h - 1), outline=INK_DARK, width=4)
     rng = Random(777)
-    for y in (95, 195, 420, 680, 745, 980, 1185):
+    for y in (72, 174, 398, 658, 725, 956, 1154):
         for offset in range(0, 22, 6):
             length = rng.randint(10, 22)
-            draw.line((px0 + 2, y + offset, px0 + 2 + length, y + offset), fill="#7b6554", width=1)
+            draw.line((3, y + offset, 3 + length, y + offset), fill="#7b6554", width=1)
             length_r = rng.randint(10, 22)
-            draw.line((px1 - 2 - length_r, y + offset, px1 - 2, y + offset), fill="#7b6554", width=1)
-    for x in (130, 310, 560, 760):
+            draw.line((w - 4 - length_r, y + offset, w - 4, y + offset), fill="#7b6554", width=1)
+    for x in (110, 290, 540, 740):
         for offset in range(0, 18, 6):
             length = rng.randint(8, 18)
-            draw.line((x + offset, py0 + 2, x + offset, py0 + 2 + length), fill="#7b6554", width=1)
-            draw.line((x + offset, py1 - 2 - length, x + offset, py1 - 2), fill="#7b6554", width=1)
+            draw.line((x + offset, 3, x + offset, 3 + length), fill="#7b6554", width=1)
+            draw.line((x + offset, h - 4 - length, x + offset, h - 4), fill="#7b6554", width=1)
 
-    # Giant classic WANTED header
-    wanted_img = _render_stretched_text("WANTED", 192, INK, scale_x=0.86, tracking=4, max_width=790)
-    canvas.alpha_composite(wanted_img, ((w - wanted_img.width) // 2, 58))
+    # Giant classic WANTED header spanning full width
+    wanted_img = _render_stretched_text("WANTED", 206, INK, scale_x=0.88, tracking=4, max_width=820)
+    canvas.alpha_composite(wanted_img, ((w - wanted_img.width) // 2, 24))
 
     # Left & Right ornate vintage S-scrolls flanking DEAD OR ALIVE through Berries
     left_scroll = _side_scroll()
     right_scroll = ImageOps.mirror(left_scroll)
-    canvas.alpha_composite(left_scroll, (50, 822))
-    canvas.alpha_composite(right_scroll, (w - 50 - right_scroll.width, 822))
+    canvas.alpha_composite(left_scroll, (16, 796))
+    canvas.alpha_composite(right_scroll, (w - 16 - right_scroll.width, 796))
 
     # Bottom-left tiny legal fine print + bottom-right bold MARINE stamp
     fine_font = _serif_bold(15)
@@ -556,20 +552,11 @@ def _base_poster() -> Image.Image:
         "CLAIM BOUNTY AT YOUR OWN RISK - NO REFUNDS",
     )
     for idx, line in enumerate(fine_lines):
-        draw.text((120, 1186 + idx * 22), line, font=fine_font, fill="#4c392f")
+        draw.text((86, 1162 + idx * 22), line, font=fine_font, fill="#4c392f")
 
-    marine_img = _render_stretched_text("MARINE", 82, INK, scale_x=0.72, tracking=2, max_width=246)
-    canvas.alpha_composite(marine_img, (844 - marine_img.width, 1182))
+    marine_img = _render_stretched_text("MARINE", 84, INK, scale_x=0.72, tracking=2, max_width=252)
+    canvas.alpha_composite(marine_img, (818 - marine_img.width, 1156))
 
-    # Subtle bottom-bar studio signature on the dark espresso matte
-    draw = ImageDraw.Draw(canvas)
-    draw.text(
-        (w // 2, h - 34),
-        "M E Y A Y A   ·   G R A N D   L I N E   B O U N T Y",
-        font=font(15),
-        anchor="mm",
-        fill="#b89f86",
-    )
     return canvas
 
 
@@ -600,56 +587,56 @@ def render_bounty_poster(
     # 2) DEAD OR ALIVE (or rare ONLY ALIVE) banner
     cond_img = _render_stretched_text(
         bounty.condition,
-        66,
+        68,
         INK,
         scale_x=0.92,
         tracking=8,
-        max_width=704,
+        max_width=718,
     )
-    poster.alpha_composite(cond_img, ((POSTER_SIZE[0] - cond_img.width) // 2, 818))
+    poster.alpha_composite(cond_img, ((POSTER_SIZE[0] - cond_img.width) // 2, 792))
 
     # 3) Tall condensed bold pirate name (classic MONKEY·D·LUFFY look)
     name_img = _render_stretched_text(
         clean_name,
-        132,
+        136,
         INK,
         scale_x=0.62 if len(clean_name) >= 7 else 0.78,
         tracking=2,
-        max_width=696,
+        max_width=712,
     )
-    name_y = 908 + max(0, (124 - name_img.height) // 2)
+    name_y = 884 + max(0, (124 - name_img.height) // 2)
     poster.alpha_composite(name_img, ((POSTER_SIZE[0] - name_img.width) // 2, name_y))
 
     # 4) Iconic Berry emblem + formatted Berries lockup
     berry_icon = _berry_emblem()
     amount_img = _render_stretched_text(
         bounty.formatted_berries,
-        64,
+        66,
         INK,
         scale_x=0.96,
         tracking=5,
-        max_width=610,
+        max_width=624,
     )
     gap = 18
     total_w = berry_icon.width + gap + amount_img.width
     start_x = (POSTER_SIZE[0] - total_w) // 2
-    row_center_y = 1102
+    row_center_y = 1078
     poster.alpha_composite(berry_icon, (start_x, row_center_y - berry_icon.height // 2))
     poster.alpha_composite(amount_img, (start_x + berry_icon.width + gap, row_center_y - amount_img.height // 2))
 
-    # Optional subtle custom epithet stamp above the photo frame corner if requested
+    # Optional subtle custom epithet stamp above the photo frame if requested
     if custom_epithet:
         safe_ep = _clean_poster_name(custom_epithet, 28).replace("·", " ")
         if safe_ep:
             ep_img = _render_stretched_text(
                 f'"{safe_ep}"',
-                24,
+                22,
                 "#5c4234",
                 scale_x=0.92,
                 tracking=3,
                 max_width=660,
             )
-            poster.alpha_composite(ep_img, ((POSTER_SIZE[0] - ep_img.width) // 2, 232))
+            poster.alpha_composite(ep_img, ((POSTER_SIZE[0] - ep_img.width) // 2, 204))
 
     buf = BytesIO()
     poster.convert("RGB").save(buf, format="PNG", optimize=True)
