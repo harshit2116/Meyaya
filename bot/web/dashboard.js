@@ -1046,7 +1046,11 @@ async function loadCommandHistory(older) {
     if (!older) $("command-history-items").replaceChildren();
     for (const item of data.items) {
       const row = element("article", undefined, "command-history-row");
-      row.append(element("code", `${item.response === "slash" ? "/" : ""}${item.content}`), element("span", item.user_name), element("span", item.response === "slash" ? "Slash command" : "Prefix command", "conversation-type"), element("time", new Date(item.created_at).toLocaleString(), "details"));
+      const [rawCommand, ...rest] = String(item.content || "").split("\n");
+      const commandName = item.command || rawCommand;
+      const argsText = String(item.arguments ?? rest.join("\n")).trim();
+      row.append(element("code", `${item.response === "slash" ? "/" : ""}${commandName}`), element("span", item.user_name), element("span", item.response === "slash" ? "Slash command" : "Prefix command", "conversation-type"), element("time", new Date(item.created_at).toLocaleString(), "details"));
+      if (argsText) row.append(element("code", argsText, "command-history-args"));
       $("command-history-items").append(row);
     }
     commandHistoryCursor = data.next_cursor;

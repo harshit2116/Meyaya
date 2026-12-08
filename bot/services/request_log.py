@@ -1,13 +1,17 @@
-"""Retain direct chats, delivered automatic exchanges, and command names for seven days."""
+"""Retain direct chats, delivered automatic exchanges, and command history for seven days."""
 
 from __future__ import annotations
 
 import asyncio
+from enum import Enum
+import inspect
 import json
 import logging
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+import discord
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +21,9 @@ from bot.models.voice_summary import VoiceSummary
 logger = logging.getLogger(__name__)
 RETENTION_DAYS = 7
 MAX_CONTENT = 8000
+MAX_COMMAND_ARGUMENTS = 600
+_SENSITIVE_PARAM_TOKENS = ("token", "secret", "password", "passwd", "api_key", "apikey", "credential")
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def slash_content(data: dict[str, Any]) -> str:
@@ -35,6 +42,181 @@ def slash_content(data: dict[str, Any]) -> str:
         return " ".join(result)
 
     return ("/" + str(data.get("name", "command")) + " " + options(data.get("options", []))).strip()
+
+
+def _is_sensitive_param(name: str) -> bool:
+    lowered = name.casefold()
+    return any(token in lowered for token in _SENSITIVE_PARAM_TOKENS)
+
+
+def _collapse_text(value: str, limit: int = 240) -> str:
+    cleaned = _WHITESPACE_RE.sub(" ", value).strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
+
+
+def _bound_arguments(parts: list[str]) -> str:
+    joined = " · ".join(part for part in parts if part)
+    if len(joined) <= MAX_COMMAND_ARGUMENTS:
+        return joined
+    return joined[: MAX_COMMAND_ARGUMENTS - 1].rstrip() + "…"
+
+
+def _resolve_slash_option(item: dict[str, Any], resolved: dict[str, Any]) -> str:
+    value = item.get("value")
+    opt_type = item.get("type")
+    key = str(value)
+    if opt_type == 6:
+        users = resolved.get("users")
+        members = resolved.get("members")
+        user = users.get(key) if isinstance(users, dict) else None
+        member = members.get(key) if isinstance(members, dict) else None
+        label = (
+            (member.get("nick") if isinstance(member, dict) else None)
+            or (user.get("global_name") if isinstance(user, dict) else None)
+            or (user.get("username") if isinstance(user, dict) else None)
+        )
+        return f"@{_collapse_text(str(label), 64)}" if label else f"@{key}"
+    if opt_type == 7:
+        channels = resolved.get("channels")
+        channel = channels.get(key) if isinstance(channels, dict) else None
+        name = channel.get("name") if isinstance(channel, dict) else None
+        return f"#{_collapse_text(str(name), 64)}" if name else f"#{key}"
+    if opt_type == 8:
+        roles = resolved.get("roles")
+        role = roles.get(key) if isinstance(roles, dict) else None
+        name = role.get("name") if isinstance(role, dict) else None
+        return f"@{_collapse_text(str(name), 64)}" if name else f"@{key}"
+    if opt_type == 9:
+        users = resolved.get("users")
+        if isinstance(users, dict) and key in users:
+            return _resolve_slash_option({**item, "type": 6}, resolved)
+        return _resolve_slash_option({**item, "type": 8}, resolved)
+    if opt_type == 11:
+        attachments = resolved.get("attachments")
+        attachment = attachments.get(key) if isinstance(attachments, dict) else None
+        filename = attachment.get("filename") if isinstance(attachment, dict) else None
+        return f"[file: {_collapse_text(str(filename), 80)}]" if filename else "[file]"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return _collapse_text(str(value))
+
+
+def slash_command_arguments(data: dict[str, Any] | None) -> str:
+    """Format explicit slash command option values for dashboard command history."""
+    if not isinstance(data, dict):
+        return ""
+    resolved = data.get("resolved")
+    resolved_map = resolved if isinstance(resolved, dict) else {}
+    parts: list[str] = []
+
+    def walk(items: Any) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if "options" in item:
+                walk(item.get("options"))
+                continue
+            if "value" not in item:
+                continue
+            name = _collapse_text(str(item.get("name", "")), 64)
+            if not name:
+                continue
+            rendered = "[redacted]" if _is_sensitive_param(name) else _resolve_slash_option(item, resolved_map)
+            if rendered:
+                parts.append(f"{name}: {rendered}")
+
+    walk(data.get("options"))
+    return _bound_arguments(parts)
+
+
+def _format_prefix_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Enum):
+        return _collapse_text(str(value.value))
+    if isinstance(value, (list, tuple)):
+        formatted = [_format_prefix_value(item) for item in value if item is not None]
+        return _collapse_text(", ".join(item for item in formatted if item))
+    if isinstance(value, discord.Attachment) or (
+        hasattr(value, "filename") and hasattr(value, "size") and not isinstance(value, (str, bytes))
+    ):
+        return f"[file: {_collapse_text(str(value.filename), 80)}]"
+    if isinstance(value, (discord.Member, discord.User)):
+        label = getattr(value, "display_name", None) or getattr(value, "name", str(value))
+        return f"@{_collapse_text(str(label), 64)}"
+    if isinstance(value, (discord.abc.GuildChannel, discord.Thread)):
+        return f"#{_collapse_text(str(value.name), 64)}"
+    if isinstance(value, discord.Role):
+        return f"@{_collapse_text(str(value.name), 64)}"
+    return _collapse_text(str(value))
+
+
+def _prefix_message_tail(ctx: Any) -> str:
+    message = getattr(ctx, "message", None)
+    raw = getattr(message, "clean_content", None) or getattr(message, "content", None)
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    text = raw.strip()
+    prefix = getattr(ctx, "prefix", None)
+    if isinstance(prefix, str) and prefix and text.casefold().startswith(prefix.casefold()):
+        text = text[len(prefix) :].lstrip()
+    invoked_with = getattr(ctx, "invoked_with", None)
+    if isinstance(invoked_with, str) and invoked_with and text.casefold().startswith(invoked_with.casefold()):
+        text = text[len(invoked_with) :].lstrip()
+    subcommand = getattr(ctx, "subcommand_passed", None)
+    if isinstance(subcommand, str) and subcommand and text.casefold().startswith(subcommand.casefold()):
+        text = text[len(subcommand) :].lstrip()
+    return _collapse_text(text, MAX_COMMAND_ARGUMENTS) if text else ""
+
+
+def prefix_command_arguments(ctx: Any) -> str:
+    """Format bound prefix command parameters for dashboard command history."""
+    command = getattr(ctx, "command", None)
+    clean_params = getattr(command, "clean_params", None)
+    if isinstance(clean_params, dict) and clean_params:
+        raw_args = list(getattr(ctx, "args", ()) or ())
+        cog = getattr(ctx, "cog", None)
+        if raw_args and cog is not None and raw_args[0] is cog:
+            raw_args = raw_args[1:]
+        if raw_args and raw_args[0] is ctx:
+            raw_args = raw_args[1:]
+        kwargs = getattr(ctx, "kwargs", None)
+        kw_map = kwargs if isinstance(kwargs, dict) else {}
+        parts: list[str] = []
+        pos_idx = 0
+        for name, param in clean_params.items():
+            has_value = False
+            value: Any = None
+            if param.kind == inspect.Parameter.VAR_POSITIONAL:
+                if pos_idx < len(raw_args):
+                    value = tuple(raw_args[pos_idx:])
+                    pos_idx = len(raw_args)
+                    has_value = bool(value)
+            elif name in kw_map:
+                value = kw_map[name]
+                has_value = True
+            elif pos_idx < len(raw_args):
+                value = raw_args[pos_idx]
+                pos_idx += 1
+                has_value = True
+            if not has_value or value is None:
+                continue
+            default = getattr(param, "default", inspect.Parameter.empty)
+            if default is not inspect.Parameter.empty and value == default:
+                continue
+            rendered = "[redacted]" if _is_sensitive_param(name) else _format_prefix_value(value)
+            if rendered:
+                parts.append(f"{name}: {rendered}")
+        if parts:
+            return _bound_arguments(parts)
+        return ""
+    if getattr(ctx, "prefix", None) and getattr(ctx, "invoked_with", None):
+        return _prefix_message_tail(ctx)
+    return ""
 
 
 class RequestLogService:
@@ -178,13 +360,17 @@ class RequestLogService:
         user: Any,
         command: str,
         invocation: str,
+        arguments: str | None = None,
         message_id: int | None = None,
     ) -> None:
         if self._closing or guild_id is None or channel_id is None or len(self._pending) >= 8:
             return
+        cmd = str(command).strip()[:100]
+        args = (arguments or "").strip()[:MAX_COMMAND_ARGUMENTS]
+        stored = f"{cmd}\n{args}" if args else cmd
         task = asyncio.create_task(self._queued_record(event_id=event_id, guild_id=guild_id,
             channel_id=channel_id, user_id=user.id, user_name=str(user)[:200], kind='command',
-            content=str(command)[:100], response=invocation, message_id=message_id), name='command-history-log')
+            content=stored, response=invocation, message_id=message_id), name='command-history-log')
         self._pending.add(task)
         task.add_done_callback(self._record_done)
 
@@ -224,8 +410,9 @@ class RequestLogService:
                 .scalars()
                 .all()
             )
-        items = [
-            {
+        items = []
+        for row in rows[:50]:
+            item: dict[str, Any] = {
                 "id": str(row.event_id),
                 "user_id": str(row.user_id),
                 "user_name": row.user_name,
@@ -239,8 +426,11 @@ class RequestLogService:
                 "url": f"https://discord.com/channels/{row.guild_id}/{row.channel_id}"
                 + (f"/{row.message_id}" if row.message_id else ""),
             }
-            for row in rows[:50]
-        ]
+            if row.kind == "command":
+                command_name, _, command_args = row.content.partition("\n")
+                item["command"] = command_name
+                item["arguments"] = command_args
+            items.append(item)
         return {
             "items": items,
             "next_cursor": str(rows[49].event_id) if len(rows) > 50 else None,

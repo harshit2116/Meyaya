@@ -53,12 +53,14 @@ class VoteView(MeyayaView):
         self.add_item(
             discord.ui.Button(
                 label="Vote on top.gg",
+                emoji="🌸",
                 url=f"https://top.gg/bot/{bot_id}/vote",
             )
         )
         if cog.bot.settings.topgg_enabled:
             button: discord.ui.Button[Any] = discord.ui.Button(
-                label="Check vote", style=discord.ButtonStyle.primary
+                label="Check vote",
+                style=discord.ButtonStyle.secondary,
             )
             button.callback = self.check_vote  # type: ignore[method-assign]
             self._check_button = button
@@ -203,28 +205,28 @@ class VotingCog(commands.Cog):
             logger.info("Vote thank-you DM unavailable error=%s", type(error).__name__)
             return False
 
+    @staticmethod
+    def _reply_meter(remaining: int, total: int = VOTE_CREDITS, slots: int = 10) -> str:
+        clamped = max(0, min(remaining, total))
+        filled = round((clamped / total) * slots) if total > 0 else 0
+        return "▰" * filled + "▱" * (slots - filled)
+
     async def reward_embed(
         self, user_id: int, *, recipient: discord.abc.User | None = None
     ) -> discord.Embed:
         enabled = self.bot.settings.topgg_enabled
-        claim_instruction = (
-            "New votes are detected automatically, usually within a minute. "
-            "Press **Check vote** or run `/vote` to check sooner. "
-            if getattr(self.bot.settings, "topgg_auto_detect_enabled", True)
-            else "After voting, press **Check vote** or run `/vote` again to claim your reward. "
-        )
+        auto_detect = getattr(self.bot.settings, "topgg_auto_detect_enabled", True)
         description = (
-            f"Vote for Meyaya to receive **{VOTE_CREDITS} personal AI replies** for **12 hours**.\n"
-            "They work across servers after the server's shared chat allowance runs out. "
-            "Mention me directly or use an AI text command to spend them. "
-            "Automatic and combined group replies use the server allowance.\n\n"
-            f"{claim_instruction}"
-            "Unused replies expire 12 hours after the original vote. "
-            "Disabled chat, server restrictions, and AI limits still apply."
+            f"Support Meyaya on top.gg to unlock **{VOTE_CREDITS} personal AI replies** "
+            "for **12 hours**."
             if enabled
             else "Support Meyaya by voting on top.gg. Chat rewards are not active yet."
         )
         embed = meyaya_embed("Vote for Meyaya", description, icon="🌸")
+        avatar = getattr(self.bot.user, "display_avatar", None)
+        avatar_url = getattr(avatar, "url", None)
+        if isinstance(avatar_url, str) and avatar_url:
+            embed.set_thumbnail(url=avatar_url)
         if not enabled:
             return embed
         new_vote = None
@@ -237,43 +239,58 @@ class VotingCog(commands.Cog):
                     inserted = await self.bot.votes.record(vote)
                     if inserted:
                         new_vote = vote
-                    note = "Your vote is confirmed. " + (
-                        "20 bonus replies added."
+                    note = (
+                        f"✦ Vote confirmed! **{VOTE_CREDITS} bonus replies added.**"
                         if inserted
-                        else "This vote's reward was already claimed."
+                        else "✦ Vote active - reward already claimed."
                     )
                 else:
-                    note = "No active vote found. If you just voted, wait a few seconds and check again."
+                    note = (
+                        "No active vote yet - votes sync automatically within a minute."
+                        if auto_detect
+                        else "No active vote yet - vote on top.gg, then press Check vote."
+                    )
         except TopggUnavailable as error:
             note = str(error)
         except (SQLAlchemyError, TimeoutError):
             logger.warning("Top.gg reward verification could not finish")
-            note = "I couldn't finish verifying your reward. Please check again shortly."
+            note = "Couldn't finish checking your vote right now. Try again shortly."
         # Only the request that committed the new receipt may send a DM. The
         # database's unique constraints prevent duplicate sends across rechecks,
         # concurrent commands, cog reloads and process restarts.
         if new_vote is not None and recipient is not None:
             sent = await self.send_vote_thanks(recipient, new_vote)
             if sent is False:
-                note += "\nYour reward is saved, but I couldn't send your thank-you DM."
-        embed.add_field(name="Vote verification", value=note, inline=False)
+                note += "\nYour reward is saved, though your thank-you DM couldn't be delivered."
+        embed.add_field(name="Vote status", value=note, inline=False)
         try:
             async with asyncio.timeout(5):
                 status = await self.bot.votes.status(user_id)
-            detail = f"**{status['remaining']}** bonus replies remaining"
+            remaining = int(status["remaining"])
+            meter = self._reply_meter(remaining)
+            detail = f"`{meter}`  **{remaining} / {VOTE_CREDITS}** bonus replies remaining"
             expiry = status["expires_at"]
             if expiry is not None and expiry > discord.utils.utcnow():
                 detail += f"\nExpires <t:{int(expiry.timestamp())}:R>"
             elif expiry is not None:
-                detail += "\nYour previous reward has expired. You can vote again on top.gg."
-            embed.add_field(name="Your reward", value=detail, inline=False)
+                detail += "\nPrevious reward expired - ready to vote again."
+            embed.add_field(name="Personal balance", value=detail, inline=False)
         except (SQLAlchemyError, TimeoutError):
             logger.warning("Top.gg reward status unavailable")
             embed.add_field(
-                name="Your reward",
-                value="Your balance is temporarily unavailable. Please check again shortly.",
+                name="Personal balance",
+                value="Balance temporarily unavailable. Please check again shortly.",
                 inline=False,
             )
+        footer_lead = (
+            "Auto-tracked on top.gg" if auto_detect else "Press Check vote after voting"
+        )
+        embed.set_footer(
+            text=(
+                f"{footer_lead} · Used across servers after shared chat runs out · "
+                "Unused replies expire after 12h"
+            )
+        )
         return embed
 
     @commands.hybrid_command(  # type: ignore[arg-type]

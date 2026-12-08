@@ -37,7 +37,11 @@ from bot.utils.image_work import ImageBusy
 from bot.utils.command_parameters import normalize_member_parameters
 from bot.utils.command_aliases import ALIAS_COMMANDS, install_command_aliases
 from bot.services.usage import ChatLimitReached, UsageService, is_silence
-from bot.services.request_log import RequestLogService
+from bot.services.request_log import (
+    RequestLogService,
+    prefix_command_arguments,
+    slash_command_arguments,
+)
 from bot.utils.command_context import TimedContext
 from bot.utils.loading import install_command_loading
 from bot.utils.application_emojis import load_application_emojis
@@ -610,7 +614,8 @@ class MeyayaBot(commands.Bot):
             await self._count_command(ctx.guild.id, command_name)
             await self.request_log.record_command(event_id=ctx.message.id, guild_id=ctx.guild.id,
                 channel_id=ctx.channel.id, user=ctx.author, command=command_name,
-                invocation='prefix', message_id=ctx.message.id)
+                invocation='prefix', arguments=prefix_command_arguments(ctx),
+                message_id=ctx.message.id)
 
     async def on_command(self, ctx: commands.Context[Any]) -> None:
         # Review logs are AI-chat only; command counts are recorded on completion.
@@ -642,7 +647,7 @@ class MeyayaBot(commands.Bot):
             await self._count_command(interaction.guild_id, command.qualified_name)
             await self.request_log.record_command(event_id=interaction.id, guild_id=interaction.guild_id,
                 channel_id=interaction.channel_id, user=interaction.user, command=command.qualified_name,
-                invocation='slash')
+                invocation='slash', arguments=slash_command_arguments(getattr(interaction, "data", None)))
 
     async def _count_command(self, guild_id: int, command_name: str) -> None:
         try:

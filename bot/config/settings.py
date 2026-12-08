@@ -107,10 +107,10 @@ class Settings(BaseSettings):
         default="https://api.groq.com/openai/v1", alias="FALLBACK_LLM_BASE_URL"
     )
     fallback_llm_model: str = Field(
-        default="llama-3.3-70b-versatile", alias="FALLBACK_LLM_MODEL"
+        default="qwen/qwen3.8-27b", alias="FALLBACK_LLM_MODEL"
     )
     fallback_llm_fallback_models: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["llama-3.1-8b-instant"],
+        default_factory=lambda: ["openai/gpt-oss-20b"],
         alias="FALLBACK_LLM_FALLBACK_MODELS",
     )
     gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")

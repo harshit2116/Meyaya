@@ -479,12 +479,12 @@ class FunCog(commands.Cog):
         await ctx.defer()
         async with RenderStatus(ctx, f"🏴‍☠️ Printing **{target.display_name}**'s Marine bounty poster..."):
             avatar = await self._card_avatar(target, size=512)
-            from bot.services.bounty_card import render_bounty_poster, roll_bounty
-            from bot.views.bounty import BOUNTY_FILENAME, BountyView, build_bounty_embed
+            from bot.services.bounty_card import render_bounty_media, roll_bounty
+            from bot.views.bounty import BountyView, build_bounty_embed
 
-            rolled = roll_bounty(target.display_name)
-            png: bytes = await image_work(
-                render_bounty_poster,
+            rolled = roll_bounty(target.display_name, user_id=ctx.author.id)
+            media_bytes, filename = await image_work(
+                render_bounty_media,
                 avatar,
                 target.display_name,
                 rolled,
@@ -511,7 +511,7 @@ class FunCog(commands.Cog):
             )
             view.message = await ctx.send(
                 embed=embed,
-                file=discord.File(BytesIO(png), filename=BOUNTY_FILENAME),
+                file=discord.File(BytesIO(media_bytes), filename=filename),
                 view=view,
                 allowed_mentions=discord.AllowedMentions.none(),
             )

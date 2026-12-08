@@ -36,3 +36,4 @@ body:has(#view-server:not([hidden])) main:has(#dashboard-header[hidden]){padding
 
 .usage-reset-section {border-top:1px solid var(--border,#443545);padding-top:18px;margin-top:24px;}
 .member-identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0;overflow-wrap:anywhere}.member-identity h3{margin:0}.member-display-name{min-width:0;overflow-wrap:anywhere}.member-username{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}.record-heading>.member-identity{flex:1}.record-heading>.status{white-space:nowrap}
+.command-history-args{flex:1 0 100%;margin-top:-6px;font:12px/1.6 monospace;color:#d4c2e8;background:#141117;border:1px solid var(--line);border-radius:8px;padding:7px 11px;white-space:pre-wrap;overflow-wrap:anywhere}

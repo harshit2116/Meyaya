@@ -11,7 +11,7 @@ from typing import Any
 
 import discord
 
-from bot.services.bounty_card import BountyRoll, render_bounty_poster, roll_bounty
+from bot.services.bounty_card import BountyRoll, render_bounty_media, roll_bounty
 from bot.utils.components_v2 import MeyayaView
 from bot.utils.embeds import meyaya_embed
 from bot.utils.image_work import image_work
@@ -35,9 +35,9 @@ def build_bounty_embed(
         f"{safe_name}'s Wanted Poster",
         None,
         color=bounty.accent_color,
-        icon="🏴‍☠️",
+        icon=bounty.title_icon,
     )
-    embed.set_image(url=f"attachment://{BOUNTY_FILENAME}")
+    embed.set_image(url=f"attachment://{bounty.filename}")
     return embed
 
 
@@ -110,9 +110,9 @@ class BountyView(MeyayaView):
             file: discord.File | None = None
             previous = (self._card_content, list(self._card_embeds), list(self._card_media))
             try:
-                bounty = roll_bounty(self.display_name)
-                png = await image_work(
-                    render_bounty_poster,
+                bounty = roll_bounty(self.display_name, user_id=self.owner_id)
+                media_bytes, filename = await image_work(
+                    render_bounty_media,
                     self.avatar_bytes,
                     self.display_name,
                     bounty,
@@ -123,7 +123,7 @@ class BountyView(MeyayaView):
                     bounty,
                     custom_epithet=self.custom_epithet,
                 )
-                file = discord.File(BytesIO(png), filename=BOUNTY_FILENAME)
+                file = discord.File(BytesIO(media_bytes), filename=filename)
                 self.message = await interaction.edit_original_response(
                     embed=embed,
                     attachments=[file],
