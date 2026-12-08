@@ -23,6 +23,7 @@ from bot.services.gemini_tts import MAX_TTS_CHARS, encode_discord_audio, resolve
 from bot.services.lyria_music import LyriaMusicSession
 from bot.services.song_studio import MAX_SONG_LYRICS_CHARS, compose_song
 from bot.services.voice_session import VoiceChatSession
+from bot.utils.command_usage import UsageError
 from bot.utils.command_context import remember_command_result
 from bot.utils.components_v2 import send_native_file
 from bot.utils.embeds import meyaya_embed
@@ -352,8 +353,7 @@ class VoiceLiveCog(commands.Cog):
             await acknowledge_silently(ctx)
             return
         if not message or len(message) > 1000:
-            await ctx.send("Send a message between 1 and 1,000 characters.", ephemeral=True)
-            return
+            raise UsageError("Send a message between 1 and 1,000 characters.")
         session = self.active_session(ctx.guild.id)
         if session is None:
             await ctx.send(

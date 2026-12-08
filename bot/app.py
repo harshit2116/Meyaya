@@ -36,6 +36,7 @@ from bot.utils.components_v2 import install_components_v2
 from bot.utils.image_work import ImageBusy
 from bot.utils.command_parameters import normalize_member_parameters
 from bot.utils.command_aliases import ALIAS_COMMANDS, install_command_aliases
+from bot.utils.command_usage import problem_line, usage_embed
 from bot.services.usage import ChatLimitReached, UsageService, is_silence
 from bot.services.request_log import (
     RequestLogService,
@@ -410,6 +411,20 @@ class MeyayaBot(commands.Bot):
             original = original.original
         if isinstance(original, FirstUsePending):
             return
+        if isinstance(original, commands.UserInputError):
+            # discord.py starts the cooldown before parsing arguments, so a
+            # wrong or missing argument would otherwise cost the member a wait.
+            if ctx.command is not None:
+                ctx.command.reset_cooldown(ctx)
+            try:
+                await ctx.send(
+                    embed=usage_embed(ctx, problem_line(original)),
+                    ephemeral=ctx.interaction is not None,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                pass
+            return
         if isinstance(original, ImageBusy):
             message = str(original)
         elif isinstance(original, commands.CommandOnCooldown):
@@ -430,15 +445,6 @@ class MeyayaBot(commands.Bot):
             )
         elif isinstance(original, commands.NoPrivateMessage):
             message = "This command can only be used inside a server."
-        elif isinstance(original, commands.MissingRequiredArgument):
-            command_name = ctx.command.qualified_name if ctx.command is not None else "that"
-            message = f"I am missing `{original.param.name}`. Try `/help command:{command_name}`."
-        elif isinstance(original, (commands.BadArgument, commands.UserInputError)):
-            custom = str(original).strip()
-            if type(original) is commands.BadArgument and custom and len(custom) <= 220:
-                message = custom
-            else:
-                message = "I could not understand one of those arguments. Check `/help` for the format."
         elif isinstance(original, FeatureDisabled):
             message = str(original)
         elif isinstance(original, commands.CheckFailure):

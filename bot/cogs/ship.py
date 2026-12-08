@@ -120,6 +120,7 @@ class ShipCog(commands.Cog):
         description="Measure the romantic chemistry between two members.",
     )
     @app_commands.describe(user_one="First member", user_two="Second member")
+    @commands.cooldown(1, 6, commands.BucketType.member)
     async def ship(
         self,
         ctx: commands.Context[Any],

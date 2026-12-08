@@ -21,6 +21,7 @@ from bot.models.meyaya_state import MeyayaUserState
 from bot.prompts.composer import build_system_instruction
 from bot.services.usage import ChatLimitReached
 from bot.logging.telemetry import discord_context
+from bot.utils.command_usage import UsageError
 from bot.utils.embeds import meyaya_embed
 
 log = logging.getLogger(__name__)
@@ -119,8 +120,7 @@ class MemberFunCog(commands.Cog):
             await ctx.send("Use this in a server.")
             return
         if len({m.id for m in members}) != len(members):
-            await ctx.send("Choose different members for each slot.")
-            return
+            raise UsageError("Choose different members for each slot.")
         await ctx.defer()
         facts = []
         try:
@@ -232,8 +232,7 @@ class MemberFunCog(commands.Cog):
         if ctx.guild is None:
             return
         if not message.strip() or len(message) > 2000:
-            await ctx.send("Provide a message between 1 and 2,000 characters.", ephemeral=True)
-            return
+            raise UsageError("Provide a message between 1 and 2,000 characters.")
         author = getattr(ctx, "author", None)
         author_id = getattr(author, "id", None)
         blacklist = getattr(self.bot, "chat_blacklist", None)

@@ -34,6 +34,7 @@ from bot.services.profile_cards import (
 from bot.services.profile_scoring import CATEGORIES, category_available, profilecheck_points
 from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService
+from bot.utils.command_usage import UsageError
 from bot.utils.command_context import remember_command_result
 from bot.utils.image_work import image_work
 from bot.utils.render_status import RenderStatus, ensure_text_permissions, upload_limit_for
@@ -197,8 +198,7 @@ class ProfileStudioCog(commands.Cog):
         if not await ensure_text_permissions(ctx, "post the duo style card"):
             return
         if first.id == second.id:
-            await ctx.send("Choose two different members for a duo check.", ephemeral=True)
-            return
+            raise UsageError("Choose two different members for a duo check.")
         await ctx.defer()
         left, right = await asyncio.gather(
             self.aesthetics.inspect(first),

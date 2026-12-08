@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.models.court import CourtCase, CourtConfiguration
@@ -36,6 +38,31 @@ class CourtRepository(Repository):
         self.session.add(case)
         await self.session.flush()
         return case
+
+    async def has_open_case(
+        self,
+        guild_id: int,
+        first_id: int,
+        second_id: int,
+        *,
+        since: datetime,
+    ) -> bool:
+        """Return whether these two members share an unfinished case created after ``since``."""
+
+        result = await self.session.execute(
+            select(CourtCase.id)
+            .where(
+                CourtCase.guild_id == guild_id,
+                CourtCase.status.not_in(("RESULTS", "CLOSED")),
+                CourtCase.created_at >= since,
+                or_(
+                    and_(CourtCase.plaintiff_id == first_id, CourtCase.defendant_id == second_id),
+                    and_(CourtCase.plaintiff_id == second_id, CourtCase.defendant_id == first_id),
+                ),
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
 
     async def get(self, case_id: int) -> CourtCase | None:
         result = await self.session.execute(

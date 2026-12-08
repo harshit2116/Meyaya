@@ -21,6 +21,7 @@ from bot.services.profile_header import ProfileHeaderRenderer
 from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService, ProfileSummary
 from contextlib import suppress
+from bot.utils.command_usage import UsageError
 from bot.utils.embeds import build_profile_embed
 from bot.utils.profile_v2 import build_profile_card
 from bot.utils.render_status import ensure_text_permissions
@@ -148,10 +149,7 @@ class ProfileCog(commands.Cog):
         if action == "refresh":
             action = "reroll"
         if action not in {"status", "keep", "reroll", "reject", "off", "on"}:
-            await ctx.send(
-                "Use `nickname status`, `keep`, `reroll`, `reject`, or `on`.", ephemeral=True
-            )
-            return
+            raise UsageError("That isn't a nickname option.")
         await ctx.defer(ephemeral=True)
         if action == "status":
             async with self.bot.db_session() as session:

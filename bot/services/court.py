@@ -6,7 +6,7 @@ from bot.prompts.court import build_court_instructions
 
 import asyncio
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 import json
 import logging
@@ -29,6 +29,9 @@ _COURT_CASE_LOCKS: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary(
 MAX_CHARGE_LENGTH = 500
 MAX_STATEMENT_LENGTH = 1200
 MAX_WITNESSES = 5
+# Longer than the full lobby + collecting + clarifying timeouts, so cases left
+# open by a restart stop blocking the pair instead of blocking them forever.
+OPEN_CASE_WINDOW = timedelta(hours=2)
 FORBIDDEN_PUNISHMENT = re.compile(
     r"\b(?:ban|kick|mute|timeout|time[ -]?out|remove\s+(?:a\s+)?role|delete\s+messages?|moderation)\b",
     re.IGNORECASE,
@@ -157,6 +160,12 @@ class CourtService:
             raise CourtError("You cannot take yourself to court.")
         if not clean_charge:
             raise CourtError("A charge or reason is required.")
+        if await self.cases.has_open_case(
+            guild_id, plaintiff_id, defendant_id, since=datetime.now(UTC) - OPEN_CASE_WINDOW
+        ):
+            raise CourtError(
+                "You two already have a case open. Let it finish before filing another."
+            )
         case = await self.cases.create(
             guild_id=guild_id,
             channel_id=channel_id,

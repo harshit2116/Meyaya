@@ -7,9 +7,10 @@ from functools import lru_cache
 from io import BytesIO
 import math
 from pathlib import Path
+import unicodedata
 from typing import Any, cast
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bot.services.celestial import CardResult, definitions
 from bot.services.fantasy_guardian import COMMON_SPECIES
@@ -165,15 +166,135 @@ def tile(
     label(draw, (x + 16, y + 43, w - 32, h - 51), value, size, text_color)
 
 
-def render_mostlikely(scenario: str, winner_name: str) -> bytes:
-    """A lightweight wide party card; all rendering stays in the image worker."""
-    image = Image.new("RGB", (720, 320), "#191321")
+@lru_cache(maxsize=16)
+def _named_font(paths: tuple[str, ...], size: int) -> CardFont:
+    for path in paths:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return font(size)
+
+
+_BOLD_SANS = ("C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+_PARTY = (str(ASSETS / "besties" / "Kalam-Bold.ttf"), *_BOLD_SANS)
+
+
+def _fit_lines(
+    draw: ImageDraw.ImageDraw, text: str, paths: tuple[str, ...], box: tuple[int, int],
+    sizes: tuple[int, int], max_lines: int,
+) -> tuple[CardFont, list[str], int]:
+    """Largest font that fits ``text`` in ``box`` within ``max_lines`` lines."""
+
+    width, height = box
+    largest, smallest = sizes
+    for size in range(largest, smallest - 1, -2):
+        chosen = _named_font(paths, size)
+        wrapped = _wrap(draw, text, chosen, width)
+        line_height = int(size * 1.12)
+        if len(wrapped) <= max_lines and len(wrapped) * line_height <= height:
+            return chosen, wrapped, line_height
+    chosen = _named_font(paths, smallest)
+    wrapped = _wrap(draw, text, chosen, width)[:max_lines]
+    if wrapped:
+        last = wrapped[-1]
+        while last and draw.textlength(last + "...", font=chosen) > width:
+            last = last[:-1]
+        wrapped[-1] = last.rstrip() + "..."
+    return chosen, wrapped, int(smallest * 1.12)
+
+
+def _wrap(draw: ImageDraw.ImageDraw, text: str, chosen: CardFont, width: int) -> list[str]:
+    result: list[str] = []
+    line = ""
+    for word in text.split():
+        while draw.textlength(word, font=chosen) > width and len(word) > 1:
+            cut = len(word)
+            while cut > 1 and draw.textlength(word[:cut], font=chosen) > width:
+                cut -= 1
+            if line:
+                result.append(line)
+                line = ""
+            result.append(word[:cut])
+            word = word[cut:]
+        candidate = f"{line} {word}".strip()
+        if draw.textlength(candidate, font=chosen) <= width:
+            line = candidate
+        else:
+            result.append(line)
+            line = word
+    if line:
+        result.append(line)
+    return result
+
+
+def _round_avatar(avatar: bytes, size: int) -> Image.Image | None:
+    if not avatar or len(avatar) > 6 * 1024 * 1024:
+        return None
+    try:
+        with Image.open(BytesIO(avatar)) as source:
+            if source.width * source.height > 4_000_000:
+                return None
+            source.thumbnail((1024, 1024))
+            art = ImageOps.fit(source.convert("RGBA"), (size, size), Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        return None
+    mask = Image.new("L", (size, size))
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    art.putalpha(mask)
+    return art
+
+
+def render_mostlikely(scenario: str, winner_name: str, avatar: bytes = b"", pool: str = "") -> bytes:
+    """Party card: the pick's portrait beside "most likely to <scenario>"."""
+
+    # Fold decorative Unicode letters (bold/script name styles) into plain
+    # letters the card fonts can draw.
+    scenario = unicodedata.normalize("NFKC", scenario)
+    winner_name = unicodedata.normalize("NFKC", winner_name)
+    width, height = 1000, 440
+    pink, cream, muted = "#f294bc", "#fbeef3", "#b9a6c4"
+    image = Image.new("RGB", (width, height), "#170f1f")
+    # Soft diagonal glow behind the portrait, then the frame.
+    glow = Image.new("L", (width, height))
+    ImageDraw.Draw(glow).ellipse((-120, -160, 520, 600), fill=90)
+    glow = glow.filter(ImageFilter.GaussianBlur(60))
+    image.paste(Image.new("RGB", (width, height), "#3a1a3f"), (0, 0), glow)
     draw = ImageDraw.Draw(image)
-    accent = "#f294bc"
-    draw.rounded_rectangle((10, 10, 709, 309), radius=22, outline=accent, width=2)
-    label(draw, (30, 28, 660, 28), "MEYAYA / MOST LIKELY", 19, accent)
-    tile(draw, (30, 72, 660, 130), "The scenario", scenario, accent, size=26)
-    tile(draw, (30, 210, 660, 88), "Meyaya's pick", winner_name, accent, size=22)
+    draw.rounded_rectangle((12, 12, width - 13, height - 13), radius=28, outline=pink, width=3)
+
+    # Portrait with a pink ring; an initial stands in when the avatar is unavailable.
+    size, cx, cy = 280, 200, 206
+    box = (cx - size // 2, cy - size // 2, cx + size // 2, cy + size // 2)
+    draw.ellipse((box[0] - 12, box[1] - 12, box[2] + 12, box[3] + 12), fill="#2a1631")
+    draw.ellipse((box[0] - 7, box[1] - 7, box[2] + 7, box[3] + 7), outline=pink, width=6)
+    portrait = _round_avatar(avatar, size)
+    if portrait is not None:
+        image.paste(portrait, box[:2], portrait)
+    else:
+        draw.ellipse(box, fill="#2f2140")
+        initial = (winner_name.strip()[:1] or "?").upper()
+        draw.text((cx, cy), initial, font=_named_font(_BOLD_SANS, 120), fill=pink, anchor="mm")
+    pill = _named_font(_BOLD_SANS, 22)
+    tag = "MEYAYA'S PICK"
+    tag_w = int(draw.textlength(tag, font=pill)) + 44
+    top = box[3] - 6
+    draw.rounded_rectangle((cx - tag_w // 2, top, cx + tag_w // 2, top + 44), radius=22, fill=pink)
+    draw.text((cx, top + 22), tag, font=pill, fill="#2a1631", anchor="mm")
+
+    # Right column: kicker, scenario headline, then the winner.
+    left, right = 390, width - 56
+    column = right - left
+    draw.text((left, 62), "MOST LIKELY TO", font=_named_font(_BOLD_SANS, 26), fill=pink)
+    headline, wrapped, line_h = _fit_lines(draw, scenario, _PARTY, (column, 190), (66, 34), 3)
+    y = 104
+    for line in wrapped:
+        draw.text((left, y), line, font=headline, fill=cream)
+        y += line_h
+    divider = max(y + 18, 262)
+    draw.line((left, divider, left + 120, divider), fill=pink, width=4)
+    name_font, name_lines, _ = _fit_lines(draw, winner_name, _BOLD_SANS, (column, 52), (42, 24), 1)
+    draw.text((left, divider + 22), name_lines[0] if name_lines else "", font=name_font, fill="#ffffff")
+    if pool:
+        draw.text((left, divider + 82), pool, font=_named_font(_BOLD_SANS, 22), fill=muted)
     output = BytesIO()
     image.save(output, format="PNG", compress_level=1)
     return output.getvalue()

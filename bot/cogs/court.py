@@ -126,6 +126,7 @@ class CourtCog(commands.Cog):
     )
     @app_commands.describe(defendant="Member being accused", reason="Charge or reason for the case")
     @commands.guild_only()
+    @commands.cooldown(1, 60, commands.BucketType.member)
     async def court(
         self,
         ctx: commands.Context[Any],

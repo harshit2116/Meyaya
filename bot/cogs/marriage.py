@@ -79,6 +79,7 @@ class MarriageCog(commands.Cog):
         user="Member you want to propose to",
         note="Optional romantic note shown on your proposal card (up to 160 characters)",
     )
+    @commands.cooldown(1, 30, commands.BucketType.member)
     async def marry(
         self,
         ctx: commands.Context[Any],

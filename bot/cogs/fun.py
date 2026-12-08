@@ -37,6 +37,7 @@ from bot.services.beatup import (
     BeatupRenderer,
 )
 from bot.utils.components_v2 import send_native_file
+from bot.utils.command_usage import UsageError
 from bot.utils.embeds import meyaya_embed, score_bar
 from bot.utils.image_work import image_work, animation_work, BoundedImageGate
 from bot.utils.command_context import remember_command_result
@@ -167,6 +168,7 @@ class FunCog(commands.Cog):
         description="Choose who is most likely to match a scenario.",
     )
     @app_commands.describe(scenario="What is someone most likely to do?")
+    @commands.cooldown(1, 6, commands.BucketType.member)
     async def mostlikely(self, ctx: commands.Context[Any],
                          member1: discord.Member | None = None,
                          member2: discord.Member | None = None,
@@ -177,8 +179,7 @@ class FunCog(commands.Cog):
 
         scenario = self._clean_input(scenario)
         if not scenario:
-            await ctx.send("Tell me what everyone is being judged for first.")
-            return
+            raise UsageError("Tell me what everyone is being judged for first.")
 
         if ctx.interaction is not None:
             await ctx.defer()
@@ -190,8 +191,9 @@ class FunCog(commands.Cog):
         ]
         selected.extend(getattr(getattr(ctx, "message", None), "mentions", []))
         if selected and any(m.bot for m in selected):
-            await ctx.send("Choose human members for this one, not bots.")
-            return
+            raise UsageError("Choose human members for this one, not bots.")
+        if len({m.id for m in selected}) == 1:
+            raise UsageError("Pick at least two members, or none to choose from the whole server.")
         try:
             eligible: list[int] = (
                 list(dict.fromkeys(m.id for m in selected))
@@ -209,19 +211,18 @@ class FunCog(commands.Cog):
         winner_id = RNG.choice(eligible)
         winner = await self.member_names.resolve(ctx.guild, winner_id, known=selected)
 
-        safe_scenario = discord.utils.escape_mentions(discord.utils.escape_markdown(scenario))
-        embed = meyaya_embed("Most Likely", icon="🎭")
-        embed.description = f"**{safe_scenario}**\n\nMeyaya's pick: <@{winner_id}>"
-        # Discord sizes text-only embeds to their contents. A wide local card
-        # keeps short scenarios readable without padding or an extra API call.
+        # The card carries the scenario and portrait; the embed only adds a
+        # clickable mention so nothing is shown twice.
+        embed = meyaya_embed("Most Likely", f"Meyaya's pick: <@{winner_id}>", icon="🎭")
+        avatar = await self._card_avatar(winner, size=512) if winner is not None else b""
+        pool = (f"Picked from {len(eligible)} members" if selected
+                else "Picked from the whole server")
         from bot.services.card_renderer import render_mostlikely
         png: bytes = await cast(Any, image_work)(
-            render_mostlikely, scenario,
-            getattr(winner, "display_name", None) or "Unavailable member",
+            render_mostlikely, self._most_likely_phrase(scenario),
+            getattr(winner, "display_name", None) or "Unavailable member", avatar, pool,
         )
         embed.set_image(url="attachment://mostlikely.png")
-        if winner is not None:
-            embed.set_thumbnail(url=str(winner.display_avatar.url))
         cast(Any, remember_command_result)(
             ctx, selected_member_id=winner_id,
             selected_member_name=getattr(winner, "display_name", None), scenario=scenario,
@@ -240,8 +241,7 @@ class FunCog(commands.Cog):
     async def rate(self, ctx: commands.Context[Any], *, thing: str) -> None:
         thing = self._clean_input(thing)
         if not thing:
-            await ctx.send("Give me something to rate first.")
-            return
+            raise UsageError("Give me something to rate first.")
 
         if ctx.guild is None:
             return
@@ -508,6 +508,7 @@ class FunCog(commands.Cog):
         friend="Member to compare with yourself",
         other="Optional second member to compare instead",
     )
+    @commands.cooldown(1, 6, commands.BucketType.member)
     async def bestiescore(
         self,
         ctx: commands.Context[Any],
@@ -609,8 +610,7 @@ class FunCog(commands.Cog):
     async def eight_ball(self, ctx: commands.Context[Any], *, question: str) -> None:
         question = self._clean_input(question)
         if not question:
-            await ctx.send("You need to ask the 8-ball a question.")
-            return
+            raise UsageError("You need to ask the 8-ball a question.")
 
         answer, color = RNG.choice(EIGHT_BALL_ANSWERS)
         embed = meyaya_embed(
@@ -1012,17 +1012,9 @@ class FunCog(commands.Cog):
             return
         chosen_target = await self._resolve_beatup_target(ctx, target)
         if chosen_target is None:
-            await ctx.send(
-                "Tag someone to fold (or reply to their message with `uwu beatup`)!",
-                ephemeral=True,
-            )
-            return
+            raise UsageError("Tag someone to fold, or reply to their message with this command.")
         if chosen_target.id == ctx.author.id:
-            await ctx.send(
-                "Don't fold yourself - tag someone else (or reply to their message)!",
-                ephemeral=True,
-            )
-            return
+            raise UsageError("Don't fold yourself - tag someone else, or reply to their message.")
         missing = missing_text_permissions(ctx.channel, ctx.guild.me, require_attach=True)
         if missing:
             ch_name = f"#{getattr(ctx.channel, 'name', 'this-channel')}"
@@ -1114,6 +1106,15 @@ class FunCog(commands.Cog):
         style: str = DEFAULT_BEATUP_STYLE,
     ) -> None:
         await self._run_beatup_render(ctx, member, style)
+
+    @staticmethod
+    def _most_likely_phrase(scenario: str) -> str:
+        """Drop a typed "who is most likely to" so the card's own heading reads naturally."""
+        trimmed = re.sub(
+            r"^(?:who(?:'s|\s+is|\s+would|\s+will)?\s+)?(?:be\s+)?(?:the\s+)?most\s+likely\s+to\s+",
+            "", scenario.strip(), flags=re.IGNORECASE,
+        )
+        return trimmed.rstrip(" ?") or scenario
 
     @staticmethod
     def _clean_input(value: str) -> str:
