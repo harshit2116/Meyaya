@@ -19,9 +19,6 @@ from bot.services.aura_archive import _asset
 from bot.services.card_renderer import CardFont, font
 
 POSTER_SIZE = (900, 1260)
-GIF_POSTER_SIZE = (540, 756)
-GIF_FRAME_COUNT = 16
-GIF_FRAME_MS = 70
 PHOTO_BOX = (82, 238, 818, 768)  # 736 x 530
 PHOTO_SIZE = (PHOTO_BOX[2] - PHOTO_BOX[0], PHOTO_BOX[3] - PHOTO_BOX[1])
 
@@ -38,13 +35,6 @@ _RECENT_TIERS: OrderedDict[int, str] = OrderedDict()
 _MAX_TRACKED_USERS = 512
 _RECENT_TEMPLATE_WINDOW = 8
 
-_RARE_TITLE_ICONS: dict[str, str] = {
-    "pirate_king": "👑",
-    "yonko": "⚡",
-    "mascot": "🍭",
-    "only_alive": "📛",
-}
-
 
 @dataclass(frozen=True, slots=True)
 class BountyRoll:
@@ -57,25 +47,10 @@ class BountyRoll:
     verdict: str
     accent_color: int
     pirate_name: str = ""
-    rare_effect: str | None = None
 
     @property
     def formatted_berries(self) -> str:
         return f"{self.berries:,}-"
-
-    @property
-    def is_animated(self) -> bool:
-        return self.rare_effect is not None
-
-    @property
-    def filename(self) -> str:
-        return "bounty.gif" if self.is_animated else "bounty.png"
-
-    @property
-    def title_icon(self) -> str:
-        if self.rare_effect is not None:
-            return _RARE_TITLE_ICONS.get(self.rare_effect, "🏴‍☠️")
-        return "🏴‍☠️"
 
 
 # Authentic One Piece bounty tiers (weighted so Emperor / Pirate King / Mascot rare pulls
@@ -171,25 +146,23 @@ _BOUNTY_TIERS: tuple[tuple[int, str, tuple[int, ...], tuple[str, ...], str, int]
 )
 
 
-# Every iconic One Piece character template lives in exactly one tier (zero generic fillers
-# or multi-tier duplicates) so the entire roster surfaces fairly across rolls.
+# Only One Piece family names (e.g. MONKEY·D, GOL·D, RORONOA) or iconic titles/epithets
+# (e.g. RED-HAIRED, KING·OF·BEASTS, HAWK-EYE) so every roll pairs cleanly with {name}.
 _TIER_NAME_TEMPLATES: dict[str, tuple[str, ...]] = {
     "Mascot · Emergency Food": (
         "TONY·TONY·{name}",
-        "CHOPPER·{name}",
         "COTTON·CANDY·{name}",
-        "GOD·USOPP·{name}",
-        "BEPO·{name}",
+        "GOD·{name}",
+        "SNIPER·KING·{name}",
     ),
     "East Blue Menace": (
         "CAPTAIN·{name}",
         "CAT·BURGLAR·{name}",
-        "SOGEKING·{name}",
-        "BUGGY·{name}",
-        "ARLONG·{name}",
-        "SMOKER·{name}",
-        "KOBY·{name}",
-        "ALVIDA·{name}",
+        "BLACK·LEG·{name}",
+        "PIRATE·HUNTER·{name}",
+        "WHITE·HUNTER·{name}",
+        "IRON·MACE·{name}",
+        "GENIUS·JESTER·{name}",
     ),
     "Grand Line Supernova": (
         "RORONOA·{name}",
@@ -198,47 +171,44 @@ _TIER_NAME_TEMPLATES: dict[str, tuple[str, ...]] = {
         "NICO·{name}",
         "VINSMOKE·{name}",
         "SOUL·KING·{name}",
+        "DEVIL·CHILD·{name}",
         "CYBORG·{name}",
-        "JINBE·{name}",
-        "BARTHOLOMEW·{name}",
         "JEWELRY·{name}",
+        "BARTHOLOMEW·{name}",
     ),
     "New World Commander": (
         "PORTGAS·D·{name}",
+        "FIRE·FIST·{name}",
         "DONQUIXOTE·{name}",
         "DRACULE·{name}",
+        "HAWK-EYE·{name}",
         "BOA·{name}",
+        "PIRATE·EMPRESS·{name}",
         "CHARLOTTE·{name}",
-        "SABO·{name}",
-        "MARCO·{name}",
-        "YAMATO·{name}",
-        "KING·{name}",
-        "KATAKURI·{name}",
+        "PHOENIX·{name}",
+        "FLAME·EMPEROR·{name}",
+        "WILDFIRE·{name}",
+        "ONI·PRINCESS·{name}",
     ),
     "Emperor of the Sea": (
         "MONKEY·D·{name}",
+        "STRAW·HAT·{name}",
         "RED-HAIRED·{name}",
         "MARSHALL·D·{name}",
-        "KAIDO·{name}",
-        "SHANKS·{name}",
-        "BIG·MOM·{name}",
+        "KING·OF·BEASTS·{name}",
         "BUGGY·D·{name}",
-        "BLACKBEARD·{name}",
+        "HEAVENLY·DEMON·{name}",
+        "DARK·KING·{name}",
     ),
     "Pirate King Legend": (
         "GOL·D·{name}",
-        "JOY·BOY·{name}",
         "ROCKS·D·{name}",
         "EDWARD·{name}",
         "SILVERS·{name}",
         "SUN·GOD·{name}",
+        "JOY·BOY·{name}",
+        "PIRATE·KING·{name}",
     ),
-}
-
-_TIER_RARE_EFFECTS: dict[str, str] = {
-    "Pirate King Legend": "pirate_king",
-    "Emperor of the Sea": "yonko",
-    "Mascot · Emergency Food": "mascot",
 }
 
 
@@ -338,9 +308,6 @@ def roll_bounty(display_name: str = "", *, user_id: int | None = None) -> Bounty
         condition = "DEAD OR ALIVE" if _RNG.random() < 0.75 else "ONLY ALIVE"
     else:
         condition = "ONLY ALIVE" if _RNG.random() < 0.08 else "DEAD OR ALIVE"
-    rare_effect = _TIER_RARE_EFFECTS.get(tier_title)
-    if rare_effect is None and condition == "ONLY ALIVE":
-        rare_effect = "only_alive"
     pirate_name = (
         _pick_template_for_user(display_name, tier_title, user_id) if display_name else ""
     )
@@ -352,7 +319,6 @@ def roll_bounty(display_name: str = "", *, user_id: int | None = None) -> Bounty
         verdict=verdict,
         accent_color=accent,
         pirate_name=pirate_name,
-        rare_effect=rare_effect,
     )
 
 
@@ -734,309 +700,6 @@ def _compose_bounty_poster(
     return poster
 
 
-def _draw_lightning_bolt(
-    draw: ImageDraw.ImageDraw,
-    start: tuple[float, float],
-    end: tuple[float, float],
-    rng: Random,
-    *,
-    outer_color: tuple[int, int, int, int],
-    core_color: tuple[int, int, int, int],
-    outer_width: int = 7,
-    core_width: int = 3,
-    jitter: float = 24.0,
-    segments: int = 6,
-) -> None:
-    pts: list[tuple[float, float]] = [start]
-    dx = end[0] - start[0]
-    dy = end[1] - start[1]
-    length = math.hypot(dx, dy) or 1.0
-    nx, ny = -dy / length, dx / length
-    for step in range(1, segments):
-        t = step / segments
-        envelope = math.sin(t * math.pi)
-        offset = rng.uniform(-jitter, jitter) * envelope
-        pts.append((start[0] + dx * t + nx * offset, start[1] + dy * t + ny * offset))
-    pts.append(end)
-    draw.line(pts, fill=outer_color, width=outer_width, joint="curve")
-    draw.line(pts, fill=core_color, width=core_width, joint="curve")
-
-
-def _draw_sparkle(
-    draw: ImageDraw.ImageDraw,
-    cx: float,
-    cy: float,
-    radius: float,
-    color: tuple[int, int, int, int],
-) -> None:
-    if radius < 1.5:
-        return
-    r_inner = max(1.0, radius * 0.24)
-    poly = [
-        (cx, cy - radius),
-        (cx + r_inner, cy - r_inner),
-        (cx + radius, cy),
-        (cx + r_inner, cy + r_inner),
-        (cx, cy + radius),
-        (cx - r_inner, cy + r_inner),
-        (cx - radius, cy),
-        (cx - r_inner, cy - r_inner),
-    ]
-    draw.polygon(poly, fill=color)
-
-
-@lru_cache(maxsize=1)
-def _only_alive_stamp_image() -> Image.Image:
-    stamp = Image.new("RGBA", (340, 128), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(stamp)
-    crimson = (184, 24, 34, 236)
-    draw.rounded_rectangle((10, 10, 329, 117), radius=10, outline=crimson, width=6)
-    draw.rounded_rectangle((20, 20, 319, 107), radius=6, outline=(184, 24, 34, 175), width=2)
-    text_img = _render_stretched_text("ONLY ALIVE", 42, "#b81822", scale_x=0.86, tracking=4, max_width=260)
-    stamp.alpha_composite(text_img, ((340 - text_img.width) // 2, (128 - text_img.height) // 2 - 2))
-    return stamp.rotate(14, resample=Image.Resampling.BICUBIC, expand=True)
-
-
-def _apply_rare_base_trim(base: Image.Image, effect: str) -> Image.Image:
-    w, h = base.size
-    styled = base.copy()
-    if effect == "pirate_king":
-        # Subtle royal gold border trim & inner photo gold pinstripe
-        trim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        td = ImageDraw.Draw(trim)
-        td.rectangle((6, 6, w - 7, h - 7), outline=(245, 198, 72, 220), width=5)
-        td.rectangle((14, 14, w - 15, h - 15), outline=(255, 228, 130, 150), width=2)
-        px0, py0, px1, py1 = (int(c * w / POSTER_SIZE[0]) for c in PHOTO_BOX)
-        td.rectangle((px0 - 4, py0 - 4, px1 + 4, py1 + 4), outline=(248, 205, 86, 210), width=3)
-        styled = Image.alpha_composite(styled, trim)
-    elif effect == "yonko":
-        # Subtle dark-crimson Conqueror's Haki border edge
-        trim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        td = ImageDraw.Draw(trim)
-        td.rectangle((4, 4, w - 5, h - 5), outline=(145, 18, 34, 190), width=5)
-        px0, py0, px1, py1 = (int(c * w / POSTER_SIZE[0]) for c in PHOTO_BOX)
-        td.rectangle((px0 - 4, py0 - 4, px1 + 4, py1 + 4), outline=(176, 24, 42, 185), width=3)
-        styled = Image.alpha_composite(styled, trim)
-    return styled
-
-
-def _render_rare_bounty_gif(poster: Image.Image, effect: str) -> bytes:
-    """Render a crisp 540x756 animated GIF for rare One Piece bounty pulls."""
-    w, h = GIF_POSTER_SIZE
-    base = _apply_rare_base_trim(poster.resize((w, h), Image.Resampling.LANCZOS), effect)
-    scale = w / POSTER_SIZE[0]
-    px0, py0, px1, py1 = (int(c * scale) for c in PHOTO_BOX)
-    rng = Random(42 + sum(ord(ch) for ch in effect))
-
-    # Pre-seeded particles for seamless looping across GIF_FRAME_COUNT frames
-    embers = [
-        (rng.uniform(28, w - 28), rng.uniform(0, h), rng.uniform(2.2, 5.0), rng.uniform(0.6, 1.4))
-        for _ in range(18)
-    ]
-    petals = [
-        (rng.uniform(0, w), rng.uniform(0, h), rng.uniform(6.0, 11.5), rng.uniform(0, math.tau))
-        for _ in range(16)
-    ]
-    sparkles = [
-        (rng.uniform(36, w - 36), rng.uniform(44, h - 72), rng.uniform(7.0, 15.0), rng.uniform(0, math.tau))
-        for _ in range(14)
-    ]
-    stamp_base = _only_alive_stamp_image() if effect == "only_alive" else None
-
-    frames: list[Image.Image] = []
-    for idx in range(GIF_FRAME_COUNT):
-        phase = idx / GIF_FRAME_COUNT
-        frame = base.copy()
-        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        od = ImageDraw.Draw(overlay)
-
-        if effect == "pirate_king":
-            # 1) Soft blurred molten-gold holographic light sweep gliding across the poster
-            sweep_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            sw_draw = ImageDraw.Draw(sweep_layer)
-            sweep_center = -h * 0.45 + phase * (w + h * 1.45)
-            band_half = 84
-            sw_draw.polygon(
-                [
-                    (sweep_center - band_half, 0),
-                    (sweep_center + band_half, 0),
-                    (sweep_center + band_half - h * 0.55, h),
-                    (sweep_center - band_half - h * 0.55, h),
-                ],
-                fill=(255, 224, 118, 66),
-            )
-            sw_draw.polygon(
-                [
-                    (sweep_center - 24, 0),
-                    (sweep_center + 24, 0),
-                    (sweep_center + 24 - h * 0.55, h),
-                    (sweep_center - 24 - h * 0.55, h),
-                ],
-                fill=(255, 250, 214, 92),
-            )
-            # Soft glowing gold halo behind the bounty number row (no boxy edges)
-            glow_a = int(38 + 34 * (0.5 + 0.5 * math.sin(phase * math.tau)))
-            sw_draw.ellipse(
-                (int(w * 0.08), int(h * 0.80), int(w * 0.92), int(h * 0.91)),
-                fill=(255, 206, 68, glow_a),
-            )
-            frame = Image.alpha_composite(frame, sweep_layer.filter(ImageFilter.GaussianBlur(radius=10)))
-
-            # 2) Golden Conqueror's Haki lightning crackling around portrait corners
-            bolt_rng = Random(1000 + idx * 17)
-            anchors = (
-                ((px0, py0 + 26), (px0 - 40, py0 - 42)),
-                ((px1, py0 + 26), (px1 + 40, py0 - 38)),
-                ((px0 + 14, py1 - 10), (px0 - 38, py1 + 56)),
-                ((px1 - 14, py1 - 10), (px1 + 40, py1 + 52)),
-            )
-            for b_idx, (p0, p1) in enumerate(anchors):
-                if (idx + b_idx) % 2 == 0:
-                    _draw_lightning_bolt(
-                        od,
-                        p0,
-                        p1,
-                        bolt_rng,
-                        outer_color=(255, 192, 36, 230),
-                        core_color=(255, 252, 228, 250),
-                        outer_width=7,
-                        core_width=3,
-                        jitter=18.0,
-                        segments=5,
-                    )
-
-            # 3) Twinkling gold starlight sparkles
-            for sx, sy, sr, offset in sparkles:
-                pulse = max(0.0, math.sin(phase * math.tau + offset))
-                if pulse > 0.15:
-                    _draw_sparkle(od, sx, sy, sr * pulse, (255, 236, 148, int(245 * pulse)))
-            frame = Image.alpha_composite(frame, overlay)
-
-        elif effect == "yonko":
-            # 1) Iconic One Piece black-and-crimson Conqueror's Haki lightning with soft red glow
-            bolt_rng = Random(2000 + idx * 23)
-            haki_glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            hg = ImageDraw.Draw(haki_glow)
-            arcs = (
-                ((px0, py0 + 30), (px0 - 44, py0 - 48)),
-                ((px1, py0 + 28), (px1 + 44, py0 - 44)),
-                ((px0 + 18, py1), (px0 - 40, py1 + 82)),
-                ((px1 - 18, py1), (px1 + 42, py1 + 76)),
-                ((int(w * 0.18), int(h * 0.85)), (int(w * 0.04), int(h * 0.93))),
-                ((int(w * 0.82), int(h * 0.85)), (int(w * 0.96), int(h * 0.93))),
-            )
-            for a_idx, (p0, p1) in enumerate(arcs):
-                if (idx + a_idx) % 2 == 0:
-                    sub_seed = bolt_rng.randint(1, 999999)
-                    _draw_lightning_bolt(
-                        hg,
-                        p0,
-                        p1,
-                        Random(sub_seed),
-                        outer_color=(235, 20, 48, 210),
-                        core_color=(235, 20, 48, 210),
-                        outer_width=13,
-                        core_width=7,
-                        jitter=20.0,
-                        segments=6,
-                    )
-                    _draw_lightning_bolt(
-                        od,
-                        p0,
-                        p1,
-                        Random(sub_seed),
-                        outer_color=(225, 24, 46, 235),
-                        core_color=(16, 4, 8, 250),
-                        outer_width=8,
-                        core_width=3,
-                        jitter=20.0,
-                        segments=6,
-                    )
-            frame = Image.alpha_composite(frame, haki_glow.filter(ImageFilter.GaussianBlur(radius=4)))
-
-            # 2) Rising glowing crimson embers (seamless vertical loop)
-            for ex, ey, er, speed in embers:
-                cy = (ey - phase * h * speed) % h
-                cx = ex + math.sin(phase * math.tau + ey * 0.03) * 12
-                od.ellipse((cx - er * 2.1, cy - er * 2.1, cx + er * 2.1, cy + er * 2.1), fill=(225, 36, 54, 72))
-                od.ellipse((cx - er, cy - er, cx + er, cy + er), fill=(255, 136, 98, 235))
-
-            # 3) Subtle crimson aura pulse around the portrait frame
-            pulse_a = int(85 + 100 * (0.5 + 0.5 * math.sin(phase * math.tau)))
-            od.rectangle((px0 - 3, py0 - 3, px1 + 3, py1 + 3), outline=(228, 30, 56, pulse_a), width=4)
-            frame = Image.alpha_composite(frame, overlay)
-
-        elif effect == "only_alive" and stamp_base is not None:
-            # Stamp slams down on frames 3-4 with 2-frame camera shake, then settles crisply
-            cx, cy = int(w * 0.68), int(h * 0.53)
-            if idx >= 3:
-                if idx == 3:
-                    st_scale = 1.48
-                    alpha_mul = 0.72
-                    shake = (0, 0)
-                elif idx == 4:
-                    st_scale = 1.06
-                    alpha_mul = 1.0
-                    shake = (-5, 4)
-                elif idx == 5:
-                    st_scale = 0.98
-                    alpha_mul = 1.0
-                    shake = (4, -3)
-                else:
-                    st_scale = 1.0
-                    alpha_mul = 1.0
-                    shake = (0, 0)
-
-                if shake != (0, 0):
-                    shifted = Image.new("RGBA", (w, h), (76, 59, 51, 255))
-                    shifted.paste(frame, shake)
-                    frame = shifted
-
-                # Impact dust burst ring on slam frames
-                if idx in (4, 5):
-                    r_ring = 95 if idx == 4 else 128
-                    ring_a = 135 if idx == 4 else 65
-                    od.ellipse((cx - r_ring, cy - r_ring // 2, cx + r_ring, cy + r_ring // 2), outline=(186, 26, 36, ring_a), width=4)
-                    frame = Image.alpha_composite(frame, overlay)
-
-                sw = max(1, int(stamp_base.width * st_scale * 0.78))
-                sh = max(1, int(stamp_base.height * st_scale * 0.78))
-                stamp_sized = stamp_base.resize((sw, sh), Image.Resampling.LANCZOS)
-                if alpha_mul < 1.0:
-                    r_c, g_c, b_c, a_c = stamp_sized.split()
-                    a_c = a_c.point(lambda p, mul=alpha_mul: int(p * mul))
-                    stamp_sized = Image.merge("RGBA", (r_c, g_c, b_c, a_c))
-                frame.alpha_composite(stamp_sized, (cx - sw // 2, cy - sh // 2))
-
-        elif effect == "mascot":
-            # Playful drifting pastel sakura petals & cute twinkling sparkles (Chopper gag!)
-            for px, py, pr, offset in petals:
-                cy = (py + phase * h) % h
-                cx = (px + phase * w * 0.35 + math.sin(phase * math.tau + offset) * 16) % w
-                od.ellipse((cx - pr, cy - pr * 0.58, cx + pr, cy + pr * 0.58), fill=(255, 178, 206, 215))
-                od.ellipse((cx - pr * 0.45, cy - pr * 0.28, cx + pr * 0.45, cy + pr * 0.28), fill=(255, 228, 240, 225))
-            for sx, sy, sr, offset in sparkles[:10]:
-                pulse = max(0.0, math.sin(phase * math.tau + offset))
-                if pulse > 0.2:
-                    _draw_sparkle(od, sx, sy, sr * 0.85 * pulse, (255, 216, 232, int(230 * pulse)))
-            frame = Image.alpha_composite(frame, overlay)
-
-        # Quantize via fast octree for snappy EC2 latency + rich poster colors
-        frames.append(frame.convert("RGB").quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG))
-
-    buf = BytesIO()
-    frames[0].save(
-        buf,
-        format="GIF",
-        save_all=True,
-        append_images=frames[1:],
-        duration=GIF_FRAME_MS,
-        loop=0,
-        optimize=True,
-    )
-    return buf.getvalue()
-
-
 def render_bounty_poster(
     avatar_bytes: bytes,
     display_name: str,
@@ -1049,19 +712,3 @@ def render_bounty_poster(
     buf = BytesIO()
     poster.convert("RGB").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
-
-
-def render_bounty_media(
-    avatar_bytes: bytes,
-    display_name: str,
-    bounty: BountyRoll,
-    *,
-    custom_epithet: str | None = None,
-) -> tuple[bytes, str]:
-    """Render either a crisp PNG poster or an animated GIF for rare pulls."""
-    poster = _compose_bounty_poster(avatar_bytes, display_name, bounty, custom_epithet=custom_epithet)
-    if bounty.rare_effect is not None:
-        return _render_rare_bounty_gif(poster, bounty.rare_effect), "bounty.gif"
-    buf = BytesIO()
-    poster.convert("RGB").save(buf, format="PNG", optimize=True)
-    return buf.getvalue(), "bounty.png"
