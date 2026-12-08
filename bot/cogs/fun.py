@@ -51,6 +51,7 @@ from bot.utils.render_status import (
     missing_text_permissions,
 )
 from bot.cogs.ship import RandomShipCommand
+from bot.views.rating import RatingView
 
 logger = logging.getLogger(__name__)
 
@@ -68,15 +69,6 @@ EIGHT_BALL_ANSWERS = (
     ("Probably not.", 0xF9844A),
     ("Absolutely not, bestie.", 0xF94144),
 )
-
-RATE_FALLBACKS = (
-    "Meyaya has reviewed the evidence. The score stands.",
-    "A bold result, but the highly scientific vibes do not lie.",
-    "That is the official rating. Appeals may be submitted with snacks.",
-    "The council of questionable judgment has spoken.",
-    "Honestly, it could have gone much worse.",
-)
-
 
 class FunCog(commands.Cog):
     """Small randomized commands designed for quick server conversations."""
@@ -251,20 +243,10 @@ class FunCog(commands.Cog):
             await ctx.send("Give me something to rate first.")
             return
 
-        if ctx.interaction is not None:
-            await ctx.defer()
-
-        score = RNG.randrange(101)
-        verdict = RNG.choice(RATE_FALLBACKS)
-
-        embed = meyaya_embed(
-            "Meyaya's Rating",
-            f"{discord.utils.escape_markdown(thing)}\n\n"
-            f"**{score}/100**  {score_bar(score)}\n\n{verdict}",
-            color=self._rating_color(score),
-            icon="💯",
-        )
-        await ctx.send(embed=embed)
+        if ctx.guild is None:
+            return
+        view = RatingView(self.bot, ctx.author.id, ctx.guild.id, thing)
+        view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.hybrid_command(  # type: ignore[arg-type]
         name="reddit",

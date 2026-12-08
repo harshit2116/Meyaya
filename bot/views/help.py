@@ -20,7 +20,7 @@ from bot.data.help_catalog import (
     commands_in_category,
 )
 from bot.utils.embeds import MeyayaColors, meyaya_embed
-from bot.utils.command_aliases import ALIAS_COMMANDS, command_aliases
+from bot.utils.command_aliases import ALIAS_COMMANDS, SHORT_COMMANDS, command_aliases
 
 HELP_COLOR = MeyayaColors.PINK
 SUPPORT_INVITE = "https://discord.gg/e9bK5ZbUZS"
@@ -211,36 +211,16 @@ def build_help_embed(
     return embed
 
 
-# Every command is visible directly across these four directory tabs.
+# Every command is visible directly across these four directory tabs,
+# ordered by user interest (popular fun & visuals first, admin last).
 DIRECTORY_PAGES = (
-    ("Discover", ("Essentials", "Profile Studio", "Fantasy / Profile", "Fortune / Tarot")),
-    ("Together", ("Social", "Social Reactions", "Fun and Scores", "Relationships")),
-    ("Play & stories", ("Multiplayer Games", "Single Player Games", "Meyaya Court", "Roleplay", "Daily Picks")),
-    ("Voice & server", ("Voice Chat", "Memory", "Fact Checking", "Server Admin")),
+    ("Fun & Visuals", ("Fun and Scores", "Profile Studio", "Social", "Daily Picks", "Fortune / Tarot")),
+    ("Social & Games", ("Relationships", "Multiplayer Games", "Single Player Games", "Meyaya Court", "Roleplay", "Social Reactions")),
+    ("Fantasy RPG", ("Fantasy / Profile",)),
+    ("Voice & Utility", ("Voice Chat", "Essentials", "Memory", "Fact Checking", "Server Admin")),
 )
-PAGE_SIZE=6
-
-# Directory copy stays brief; command pages retain the complete catalog text.
-DIRECTORY_SUMMARIES = {
-    "profile": "Your profile, relationships, activity, and bond with Meyaya.",
-    "profilecheck": "Review your avatar, banner, decoration, and profile style.",
-    "aura": "Turn your profile colors into a personal aura card.",
-    "duostyle": "Compare two profiles in a shared style card.",
-    "callingcard": "A collectible card shaped by your style and Meyaya bond.",
-    "summon": "Summon a character with rarity, traits, and a signature passive.",
-    "guardian": "Meet your soul-bound guardian or preview rare summons.",
-    "awaken": "Discover your permanent fantasy identity.",
-    "fantasyprofile": "View your awakened character and build.",
-    "rebirth": "Start a new fantasy build after confirmation.",
-    "dungeon": "A saved story adventure through ten worlds with Meyaya.",
-    "versus": "Challenge another member or face Meyaya herself.",
-    "bossfight": "Fight Meyaya or Veyra, or watch their cinematic clash.",
-    "elation": "Meyaya takes over the channel. Try to outwit your new queen.",
-    "serversetup": "Configure chat access, automatic replies, and moderation.",
-    "serverdashboard": "View this server's allowance, activity, and settings.",
-    "tarot": "Three illustrated cards for your past, present, and future.",
-    "fate": "Discover your archetype, strength, path, and next chapter.",
-}
+COMPACT_PILL_CATEGORIES = frozenset({"Social Reactions", "Server Admin"})
+PAGE_SIZE = 6
 
 
 def _resolve(name: str | None, bot: Any) -> str | None:
@@ -261,55 +241,6 @@ def can_attach_help_art(channel: Any, guild: Any) -> bool:
     if guild is None or channel is None or getattr(guild, "me", None) is None:
         return True
     return bool(channel.permissions_for(guild.me).attach_files)
-
-
-class HelpCategorySelect(discord.ui.Select[Any]):
-    def __init__(self, parent: HelpView) -> None:
-        self.help_view = parent
-        options = [
-            discord.SelectOption(
-                label="Command directory",
-                value="__overview__",
-                emoji="🌸",
-                description="Browse every command across four compact pages.",
-                default=parent.category is None,
-            )
-        ]
-        options.extend(
-            discord.SelectOption(
-                label=f"{category} · {len(commands_in_category(category))}",
-                value=category,
-                description=CATEGORY_DESCRIPTIONS[category][:100],
-                emoji=CATEGORY_EMOJIS[category],
-                default=parent.category == category,
-            )
-            for category in CATEGORY_ORDER
-        )
-        super().__init__(placeholder="Explore a command category", options=options)
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        await self.help_view.navigate(interaction, category=self.values[0])
-
-
-class HelpCommandSelect(discord.ui.Select[Any]):
-    def __init__(self, parent: HelpView) -> None:
-        self.help_view = parent
-        category = parent.category
-        options = [
-            discord.SelectOption(
-                label=f"/{command.name}",
-                value=command.name,
-                description=command.description[:100],
-                default=parent.command_name == command.name,
-            )
-            for command in (commands_in_category(category) if category is not None else ())
-        ]
-        super().__init__(
-            placeholder="Open a command's usage, example and permissions", options=options
-        )
-
-    async def callback(self, interaction: discord.Interaction) -> None:
-        await self.help_view.navigate(interaction, command=self.values[0])
 
 
 class HelpButton(discord.ui.Button[Any]):
@@ -392,27 +323,32 @@ class HelpView(discord.ui.LayoutView):
 
     def _overview(self) -> None:
         title, categories = DIRECTORY_PAGES[self.directory_page]
-        parts: list[Any] = [
-            self._image("directory"),
-            discord.ui.TextDisplay(
-                f"## 🌸 Meyaya's command directory\n"
-                f"**{len(COMMANDS)} commands · {len(CATEGORY_ORDER)} categories** · "
-                "Choose a tab below, or jump straight to a category."
-            ),
-        ]
+        intro_line = (
+            f"Mention {self.bot_mention} to chat · "
+            f"Use `/cmd` or `{self.command_prefix} cmd` · "
+            "`/help command:<name>` for details"
+        )
+        parts: list[Any] = []
+        if self.directory_page == 0:
+            parts.append(self._image("directory"))
+            parts.append(
+                discord.ui.TextDisplay(
+                    f"## 🌸 Meyaya's Command Directory\n{intro_line}"
+                )
+            )
+        else:
+            parts.append(
+                discord.ui.TextDisplay(
+                    f"## 🌸 Meyaya Commands · {title}\n{intro_line}"
+                )
+            )
         if self.unknown:
             safe = discord.utils.escape_mentions(discord.utils.escape_markdown(self.unknown))
             parts.append(
                 discord.ui.TextDisplay(
-                    f"I couldn't find **{safe}**. Try a command or category below."
+                    f"I couldn't find **{safe}**. Browse a tab below or run `/help`."
                 )
             )
-        parts.append(
-            discord.ui.TextDisplay(
-                f"**Chat naturally** · Mention {self.bot_mention}. She follows conversations and remembers shared moments.\n"
-                f"**Commands** · `/profile` or `{self.command_prefix} profile` · **Details** · `/help command:profilecheck`"
-            )
-        )
         self._container(*parts)
         tabs = [
             HelpButton(
@@ -428,27 +364,27 @@ class HelpView(discord.ui.LayoutView):
             for index, (label, _) in enumerate(DIRECTORY_PAGES)
         ]
         self.add_item(discord.ui.ActionRow(*tabs))
-        self.add_item(discord.ui.ActionRow(HelpCategorySelect(self)))
         for category in categories:
             entries = commands_in_category(category)
-            if category == "Social Reactions":
+            if category in COMPACT_PILL_CATEGORIES:
                 lines = [" · ".join(f"`/{entry.name}`" for entry in entries)]
             else:
-                lines = [
-                    f"`/{entry.name}` · {DIRECTORY_SUMMARIES.get(entry.name, entry.description)}"
-                    for entry in entries
-                ]
+                lines = []
+                for entry in entries:
+                    short = SHORT_COMMANDS.get(entry.name)
+                    alias_hint = f" (`{short}`)" if short else ""
+                    lines.append(f"`/{entry.name}`{alias_hint} · {entry.description}")
             self._container(
                 discord.ui.TextDisplay(
                     f"### {CATEGORY_EMOJIS[category]} {category} · {len(entries)}\n"
-                    + (CATEGORY_DESCRIPTIONS[category] + "\n" if category == "Social Reactions" else "")
+                    + (CATEGORY_DESCRIPTIONS[category] + "\n" if category in COMPACT_PILL_CATEGORIES else "")
                     + "\n".join(lines)
                 )
             )
         self.add_item(
             discord.ui.TextDisplay(
                 f"-# {title} · {self.directory_page+1}/{len(DIRECTORY_PAGES)} · "
-                "Choose a category above for usage, examples, and permissions."
+                f"{len(COMMANDS)} commands · Short aliases shown in parentheses"
             )
         )
 
@@ -481,8 +417,8 @@ class HelpView(discord.ui.LayoutView):
             )
         parts.append(
             discord.ui.TextDisplay(
-                f"-# Page {self.page+1}/{self.page_count} · {start+1}–{start+len(entries)} of {len(commands)} commands. "
-                "Choose a command above for examples and permissions."
+                f"-# Page {self.page+1}/{self.page_count} · {start+1}-{start+len(entries)} of {len(commands)} commands. "
+                "Run /help command:<name> for examples and permissions."
             )
         )
         self._container(*parts)
@@ -515,7 +451,7 @@ class HelpView(discord.ui.LayoutView):
             )
         parts.append(
             discord.ui.TextDisplay(
-                f"-# {self.category} · Choose another command, or return to the category."
+                f"-# {self.category} · Use the buttons below to go back."
             )
         )
         self._container(*parts)
@@ -523,8 +459,6 @@ class HelpView(discord.ui.LayoutView):
     def refresh_items(self) -> None:
         self.clear_items()
         if self.category:
-            self.add_item(discord.ui.ActionRow(HelpCategorySelect(self)))
-            self.add_item(discord.ui.ActionRow(HelpCommandSelect(self)))
             if self.command_name:
                 self._command_page()
             else:

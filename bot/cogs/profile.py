@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from bot.app import MeyayaBot
 from bot.models.meyaya_state import MeyayaUserState
@@ -23,6 +24,7 @@ from contextlib import suppress
 from bot.utils.embeds import build_profile_embed
 from bot.utils.profile_v2 import build_profile_card
 from bot.utils.render_status import ensure_text_permissions
+from bot.views.nickname import NicknameView
 
 
 class ProfileReviewView(discord.ui.LayoutView):
@@ -151,51 +153,69 @@ class ProfileCog(commands.Cog):
             )
             return
         await ctx.defer(ephemeral=True)
+        if action == "status":
+            async with self.bot.db_session() as session:
+                state = await MeyayaStateRepository(session).get_user(ctx.guild.id, ctx.author.id)
+                nickname, mode = (state.nickname, state.nickname_mode) if state else (None, "auto")
+            view = NicknameView(
+                self.bot, ctx.guild.id, ctx.author.id, nickname, mode, self._update_nickname
+            )
+            view.message = await ctx.send(
+                view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+            return
+        _, _, message = await self._update_nickname(
+            ctx.guild.id, ctx.author.id, ctx.author.display_name, action
+        )
+        await ctx.send(
+            discord.utils.escape_markdown(message),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    async def _update_nickname(
+        self, guild_id: int, user_id: int, display_name: str, action: str
+    ) -> tuple[str | None, str, str]:
         async with self.bot.db_session() as session:
             await session.execute(
                 insert(MeyayaUserState)
-                .values(guild_id=ctx.guild.id, user_id=ctx.author.id)
+                .values(guild_id=guild_id, user_id=user_id)
                 .on_conflict_do_nothing()
             )
             state = await MeyayaStateRepository(session).get_user(
-                ctx.guild.id, ctx.author.id, for_update=True
+                guild_id, user_id, for_update=True
             )
             if state is None:
-                return
+                raise SQLAlchemyError("Could not load the member's nickname state")
             if action in {"reject", "off"}:
                 state.nickname = None
                 state.nickname_mode = "off"
-                message = "Nickname removed. I won't assign another until you use `nickname on` or `nickname reroll`."
+                message = "Nickname removed. You can enable nicknames again whenever you like."
             elif action == "keep":
                 if state.nickname:
                     state.nickname_mode = "keep"
                     message = f"Keeping your nickname: {state.nickname}"
                 else:
-                    message = "You don't have a nickname to keep. Try `nickname reroll`."
+                    message = "You don't have a nickname to keep. Try a re-roll first."
             elif action == "reroll":
                 previous = state.nickname
                 state.nickname = None
                 state.nickname_mode = "auto"
                 state.nickname_revision += 1
                 MeyayaSystemService._assign_nickname_if_ready(
-                    state, ctx.author.display_name, force=True, previous=previous
+                    state, display_name, force=True, previous=previous
                 )
                 message = (
                     f"Your new nickname: {state.nickname}"
                     if state.nickname
                     else "I couldn't make a nickname from that display name yet."
                 )
-            elif action == "on":
-                state.nickname_mode = "auto"
-                message = "Nicknames are enabled again. I'll assign one as we get to know each other, or use `nickname reroll` now."
             else:
-                message = f"Your nickname: {state.nickname or 'None yet'}\nPreference: {state.nickname_mode}"
+                state.nickname_mode = "auto"
+                message = "Nicknames are enabled. Let one develop naturally or re-roll now."
+            result = state.nickname, state.nickname_mode, message
             await session.commit()
-        await ctx.send(
-            discord.utils.escape_markdown(message),
-            ephemeral=True,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        return result
 
     @commands.hybrid_command(  # type: ignore[arg-type]
         name="profile",
