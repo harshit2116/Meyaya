@@ -13,6 +13,7 @@ from random import Random
 from secrets import SystemRandom
 from typing import Any, cast
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -36,6 +37,7 @@ from bot.services.beatup import (
     DEFAULT_BEATUP_STYLE,
     BeatupRenderer,
 )
+from bot.utils.card_text import CUSTOM_EMOJI_RE, strip_custom_emojis
 from bot.utils.components_v2 import send_native_file
 from bot.utils.command_usage import UsageError
 from bot.utils.embeds import meyaya_embed, score_bar
@@ -270,14 +272,16 @@ class FunCog(commands.Cog):
             prefix = prefix_fn(ctx.guild.id) if callable(prefix_fn) else "uwu"
             await ctx.send(f"Give me a post first: `{prefix} reddit your post here`.")
             return
+        prompt_post = strip_custom_emojis(post, keep_name=True) or post
         hint = " ".join(cast(Any, display_mentions)(ctx, comment or "").split())[:240]
         await ctx.defer()
         async with self.reddit_slots:
-            generated, author_avatar, meyaya_avatar, server_icon = await asyncio.gather(
-                self._reddit_replies(ctx, post, hint),
+            generated, author_avatar, meyaya_avatar, server_icon, custom_emojis = await asyncio.gather(
+                self._reddit_replies(ctx, prompt_post, hint),
                 self._card_avatar(ctx.author),
                 self._card_avatar(getattr(self.bot, "user", None)),
                 self._reddit_server_icon(ctx.guild),
+                self._fetch_reddit_custom_emojis(post),
             )
             meyaya, op, source = generated
             meyaya = cast(Any, display_mentions)(ctx, meyaya)[:400]
@@ -290,10 +294,11 @@ class FunCog(commands.Cog):
                 author_avatar, meyaya_avatar, votes, replies,
                 op_comment=op, server_icon=server_icon,
                 comment_votes=comment_votes, op_votes=op_votes,
+                custom_emojis=custom_emojis,
             )
         cast(Any, remember_command_result)(
             ctx, author_id=ctx.author.id, username=ctx.author.name,
-            subreddit=cast(Any, subreddit_name)(ctx.guild.name), post=post,
+            subreddit=cast(Any, subreddit_name)(ctx.guild.name), post=prompt_post,
             comment=meyaya, op_comment=op, comment_source=source,
             votes=votes, replies=replies, comment_votes=comment_votes, op_votes=op_votes,
             method="Fictional Reddit-style thread; both replies are invented, and counts are decorative.",
@@ -369,6 +374,44 @@ class FunCog(commands.Cog):
         if asset is None:
             return b""
         return await self._card_asset(asset, getattr(guild, "id", None), size=128)
+
+    async def _fetch_reddit_custom_emojis(self, post: str) -> dict[str, bytes]:
+        """Download up to 4 custom Discord emojis referenced in a /reddit post from cdn.discordapp.com."""
+        emoji_ids: list[str] = []
+        for match in CUSTOM_EMOJI_RE.finditer(post):
+            eid = match.group(2)
+            if eid not in emoji_ids:
+                emoji_ids.append(eid)
+            if len(emoji_ids) >= 4:
+                break
+        if not emoji_ids:
+            return {}
+        session = getattr(self.bot, "http_session", None)
+        if session is None or getattr(session, "closed", True):
+            return {}
+
+        async def _download(eid: str) -> tuple[str, bytes]:
+            url = f"https://cdn.discordapp.com/emojis/{eid}.png?size=64"
+            try:
+                async with asyncio.timeout(4):
+                    async with session.get(url, allow_redirects=False) as response:
+                        if getattr(response, "status", 0) != 200:
+                            return eid, b""
+                        content_len = getattr(response, "content_length", None)
+                        if isinstance(content_len, int) and content_len > 512 * 1024:
+                            return eid, b""
+                        buf = bytearray()
+                        async for chunk in response.content.iter_chunked(32768):
+                            buf.extend(chunk)
+                            if len(buf) > 512 * 1024:
+                                return eid, b""
+                        return eid, bytes(buf)
+            except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
+                logger.debug("reddit_custom_emoji_fetch_failed emoji_id=%s", eid)
+                return eid, b""
+
+        results = await asyncio.gather(*(_download(eid) for eid in emoji_ids))
+        return {eid: raw for eid, raw in results if raw}
 
     async def _card_avatar(self, member: Any, *, size: int = 128) -> bytes:
         if member is None:

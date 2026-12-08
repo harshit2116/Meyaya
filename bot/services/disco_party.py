@@ -28,6 +28,8 @@ from PIL import (
     UnidentifiedImageError,
 )
 
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
+
 from bot.logging.telemetry import event
 from bot.services.gemini_tts import resolve_ffmpeg_executable
 from bot.utils.image_work import animation_work
@@ -305,15 +307,9 @@ def render_pfp_orb(
     else:
         fitted = Image.new("RGBA", (avatar_size, avatar_size), (*accent, 255))
         fdraw = ImageDraw.Draw(fitted)
-        initial = (dancer.display_name[:1] or "?").upper()
+        initial = (normalize_card_text(dancer.display_name).strip()[:1] or "?").upper()
         ifont = _load_label_font(86)
-        ib = fdraw.textbbox((0, 0), initial, font=ifont)
-        fdraw.text(
-            ((avatar_size - (ib[2] - ib[0])) // 2 - ib[0], (avatar_size - (ib[3] - ib[1])) // 2 - ib[1]),
-            initial,
-            font=ifont,
-            fill=(255, 255, 255, 255),
-        )
+        draw_text(fdraw, (avatar_size / 2, avatar_size / 2), initial, ifont, (255, 255, 255, 255), anchor="mm")
 
     mask_hi = Image.new("L", (avatar_size * 2, avatar_size * 2), 0)
     ImageDraw.Draw(mask_hi).ellipse((0, 0, avatar_size * 2 - 1, avatar_size * 2 - 1), fill=255)
@@ -331,12 +327,11 @@ def render_pfp_orb(
 
 
 def _render_name_badge(label: str, accent: tuple[int, int, int]) -> Image.Image:
-    clean = " ".join((label or "Dancer").split()).strip()[:14] or "Dancer"
+    clean = " ".join(normalize_card_text(label or "Dancer").split()).strip()[:14] or "Dancer"
     font = _load_label_font(20)
     tmp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    bbox = tmp.textbbox((0, 0), clean, font=font)
-    tw = max(1, int(bbox[2] - bbox[0]))
-    th = max(1, int(bbox[3] - bbox[1]))
+    tw = max(1, round(measure_text(tmp, clean, font)))
+    th = 24
     pw, ph = tw + 26, th + 12
     badge = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
     draw = ImageDraw.Draw(badge)
@@ -347,11 +342,13 @@ def _render_name_badge(label: str, accent: tuple[int, int, int]) -> Image.Image:
         outline=(*accent, 240),
         width=2,
     )
-    draw.text(
-        ((pw - tw) // 2 - int(bbox[0]), (ph - th) // 2 - int(bbox[1])),
+    draw_text(
+        draw,
+        (pw / 2, ph / 2),
         clean,
-        font=font,
-        fill=(255, 252, 255, 255),
+        font,
+        (255, 252, 255, 255),
+        anchor="mm",
     )
     return badge
 

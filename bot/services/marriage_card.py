@@ -14,6 +14,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from bot.services.aura_archive import _asset, _serif, _spark
 from bot.services.card_renderer import CardFont, font
 from bot.services.marriage import MarriageMilestone, format_registry_number, milestone_for_days
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets" / "marriage"
 
@@ -32,9 +33,10 @@ PANEL_VELVET = "#1c1622"
 
 
 def _clean_text(value: str, limit: int = 80) -> str:
-    """Strip unsupported symbols/control characters and normalize whitespace."""
+    """Normalize styled Unicode letters, strip control characters, and collapse whitespace."""
+    normalized = normalize_card_text(value)
     cleaned = "".join(
-        ch for ch in str(value) if unicodedata.category(ch) not in {"So", "Mn", "Cf", "Cc"}
+        ch for ch in normalized if unicodedata.category(ch) not in {"Mn", "Cf", "Cc"}
     )
     return " ".join(cleaned.split())[:limit].strip()
 
@@ -67,13 +69,14 @@ def _fit_single_line(
     serif: bool = True,
     italic: bool = False,
 ) -> tuple[CardFont, str]:
+    text = normalize_card_text(text)
     chosen = _pick_font(text, size, serif=serif, italic=italic)
     cur = size
-    while cur > minimum and draw.textlength(text, font=chosen) > max_width:
+    while cur > minimum and measure_text(draw, text, chosen) > max_width:
         cur -= 2
         chosen = _pick_font(text, cur, serif=serif, italic=italic)
     out = text
-    while len(out) > 2 and draw.textlength(out, font=chosen) > max_width:
+    while len(out) > 2 and measure_text(draw, out, chosen) > max_width:
         out = out[:-2].rstrip() + "..."
     return chosen, out
 
@@ -84,14 +87,14 @@ def _wrap_lines(
     chosen: CardFont,
     max_width: int,
 ) -> list[str]:
-    words = text.split()
+    words = normalize_card_text(text).split()
     if not words:
         return []
     lines: list[str] = []
     current = ""
     for word in words:
         candidate = f"{current} {word}".strip() if current else word
-        if current and draw.textlength(candidate, font=chosen) > max_width:
+        if current and measure_text(draw, candidate, chosen) > max_width:
             lines.append(current)
             current = word
         else:
@@ -101,12 +104,12 @@ def _wrap_lines(
     # Break any single oversized token cleanly so it never overflows the box.
     safe_lines: list[str] = []
     for line in lines:
-        if draw.textlength(line, font=chosen) <= max_width:
+        if measure_text(draw, line, chosen) <= max_width:
             safe_lines.append(line)
             continue
         piece = ""
         for ch in line:
-            if piece and draw.textlength(piece + ch, font=chosen) > max_width:
+            if piece and measure_text(draw, piece + ch, chosen) > max_width:
                 safe_lines.append(piece)
                 piece = ch
             else:
@@ -146,14 +149,14 @@ def _draw_wrapped(
     lines = lines[:max_lines]
     if truncated and lines:
         last = lines[-1]
-        while len(last) > 2 and draw.textlength(last + "...", font=chosen) > width:
+        while len(last) > 2 and measure_text(draw, last + "...", chosen) > width:
             last = last[:-1].rstrip()
         lines[-1] = last + "..."
 
     total_h = len(lines) * line_h - line_gap
     top_y = y + max(0, (height - total_h) // 2) if center_y else y
     for idx, line in enumerate(lines):
-        draw.text((x, top_y + idx * line_h), line, font=chosen, fill=color)
+        draw_text(draw, (x, top_y + idx * line_h), line, chosen, color)
     return top_y + max(0, total_h)
 
 
@@ -489,8 +492,8 @@ def render_marriage_certificate(
     # Spouse names beneath portraits
     f1, label1 = _fit_single_line(draw, clean_one, 410, 36, minimum=22, serif=True)
     f2, label2 = _fit_single_line(draw, clean_two, 410, 36, minimum=22, serif=True)
-    draw.text((355, 514), label1, font=f1, anchor="mm", fill="#fff3f8")
-    draw.text((1245, 514), label2, font=f2, anchor="mm", fill="#fff3f8")
+    draw_text(draw, (355, 514), label1, f1, "#fff3f8", anchor="mm")
+    draw_text(draw, (1245, 514), label2, f2, "#fff3f8", anchor="mm")
     draw.line((255, 545, 455, 545), fill="#694c67", width=1)
     draw.line((1145, 545, 1345, 545), fill="#4a5882", width=1)
     _spark(draw, 355, 545, 6, PINK)
@@ -613,8 +616,8 @@ def render_proposal_card(
     draw = ImageDraw.Draw(canvas)
     f1, label1 = _fit_single_line(draw, clean_proposer, 410, 35, minimum=22, serif=True)
     f2, label2 = _fit_single_line(draw, clean_target, 410, 35, minimum=22, serif=True)
-    draw.text((355, 498), label1, font=f1, anchor="mm", fill="#fff3f8")
-    draw.text((1245, 498), label2, font=f2, anchor="mm", fill="#fff3f8")
+    draw_text(draw, (355, 498), label1, f1, "#fff3f8", anchor="mm")
+    draw_text(draw, (1245, 498), label2, f2, "#fff3f8", anchor="mm")
     draw.text((355, 530), "PROPOSING", font=font(12), anchor="mm", fill=PINK)
     draw.text((1245, 530), "ADDRESSED TO", font=font(12), anchor="mm", fill=BLUE)
     draw.text((800, 488), "WILL YOU MARRY ME?", font=_serif_italic(26), anchor="mm", fill=ROSE_GOLD)
@@ -704,9 +707,9 @@ def render_vow_card(
     draw = ImageDraw.Draw(canvas)
     f_auth, lbl_auth = _fit_single_line(draw, clean_author, 390, 32, minimum=20, serif=True)
     f_part, lbl_part = _fit_single_line(draw, clean_partner, 390, 32, minimum=20, serif=True)
-    draw.text((494, 218), lbl_auth, font=f_auth, anchor="rm", fill="#fff3f8")
+    draw_text(draw, (494, 218), lbl_auth, f_auth, "#fff3f8", anchor="rm")
     draw.text((494, 252), "SPOKEN BY", font=font(12), anchor="rm", fill=PINK)
-    draw.text((1106, 218), lbl_part, font=f_part, anchor="lm", fill="#fff3f8")
+    draw_text(draw, (1106, 218), lbl_part, f_part, "#fff3f8", anchor="lm")
     draw.text((1106, 252), "PROMISED TO", font=font(12), anchor="lm", fill=BLUE)
 
     # Subtle ornamental quote mark inside parchment
@@ -732,7 +735,7 @@ def render_vow_card(
         f"Married {_format_date(married_at)}"
     )
     sig_font, sig_line = _fit_single_line(draw, sig, 1150, 17, minimum=13, serif=False)
-    draw.text((154, 728), sig_line, font=sig_font, fill=ROSE_GOLD)
+    draw_text(draw, (154, 728), sig_line, sig_font, ROSE_GOLD)
 
     seal = _emblem_seal(174)
     _paste_with_shadow(canvas, seal, 1326, 594)

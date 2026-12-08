@@ -7,13 +7,13 @@ from functools import lru_cache
 from io import BytesIO
 import math
 from pathlib import Path
-import unicodedata
 from typing import Any, cast
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bot.services.celestial import CardResult, definitions
 from bot.services.fantasy_guardian import COMMON_SPECIES
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 type CardFont = ImageFont.FreeTypeFont | ImageFont.ImageFont
 type Box = tuple[int, int, int, int]
@@ -42,17 +42,17 @@ def lines(draw: ImageDraw.ImageDraw, value: object, size: int, width: int) -> li
     # prefix. Preserve word boundaries and split long unbroken names safely.
     result: list[str] = []
     chosen_font = font(size)
-    for paragraph in str(value).split("\n"):
+    for paragraph in normalize_card_text(value).split("\n"):
         if not paragraph:
             result.append("")
         while paragraph:
-            if draw.textlength(paragraph, font=chosen_font) <= width:
+            if measure_text(draw, paragraph, chosen_font) <= width:
                 result.append(paragraph)
                 break
             low, high = 1, len(paragraph)
             while low < high:
                 middle = (low + high + 1) // 2
-                if draw.textlength(paragraph[:middle], font=chosen_font) <= width:
+                if measure_text(draw, paragraph[:middle], chosen_font) <= width:
                     low = middle
                 else:
                     high = middle - 1
@@ -81,7 +81,7 @@ def label(
         wrapped = wrapped[:count]
         wrapped[-1] = wrapped[-1][:-3] + "..."
     for line in wrapped:
-        draw.text((x, y), line, font=font(size), fill=color)
+        draw_text(draw, (x, y), line, font(size), color)
         y += size + 6
 
 
@@ -186,6 +186,7 @@ def _fit_lines(
 
     width, height = box
     largest, smallest = sizes
+    text = normalize_card_text(text)
     for size in range(largest, smallest - 1, -2):
         chosen = _named_font(paths, size)
         wrapped = _wrap(draw, text, chosen, width)
@@ -196,7 +197,7 @@ def _fit_lines(
     wrapped = _wrap(draw, text, chosen, width)[:max_lines]
     if wrapped:
         last = wrapped[-1]
-        while last and draw.textlength(last + "...", font=chosen) > width:
+        while last and measure_text(draw, last + "...", chosen) > width:
             last = last[:-1]
         wrapped[-1] = last.rstrip() + "..."
     return chosen, wrapped, int(smallest * 1.12)
@@ -205,10 +206,10 @@ def _fit_lines(
 def _wrap(draw: ImageDraw.ImageDraw, text: str, chosen: CardFont, width: int) -> list[str]:
     result: list[str] = []
     line = ""
-    for word in text.split():
-        while draw.textlength(word, font=chosen) > width and len(word) > 1:
+    for word in normalize_card_text(text).split():
+        while measure_text(draw, word, chosen) > width and len(word) > 1:
             cut = len(word)
-            while cut > 1 and draw.textlength(word[:cut], font=chosen) > width:
+            while cut > 1 and measure_text(draw, word[:cut], chosen) > width:
                 cut -= 1
             if line:
                 result.append(line)
@@ -216,7 +217,7 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, chosen: CardFont, width: int) ->
             result.append(word[:cut])
             word = word[cut:]
         candidate = f"{line} {word}".strip()
-        if draw.textlength(candidate, font=chosen) <= width:
+        if measure_text(draw, candidate, chosen) <= width:
             line = candidate
         else:
             result.append(line)
@@ -246,10 +247,10 @@ def _round_avatar(avatar: bytes, size: int) -> Image.Image | None:
 def render_mostlikely(scenario: str, winner_name: str, avatar: bytes = b"", pool: str = "") -> bytes:
     """Party card: the pick's portrait beside "most likely to <scenario>"."""
 
-    # Fold decorative Unicode letters (bold/script name styles) into plain
+    # Fold decorative Unicode letters (bold/script/small-caps name styles) into plain
     # letters the card fonts can draw.
-    scenario = unicodedata.normalize("NFKC", scenario)
-    winner_name = unicodedata.normalize("NFKC", winner_name)
+    scenario = normalize_card_text(scenario)
+    winner_name = normalize_card_text(winner_name)
     width, height = 1000, 440
     pink, cream, muted = "#f294bc", "#fbeef3", "#b9a6c4"
     image = Image.new("RGB", (width, height), "#170f1f")
@@ -272,7 +273,7 @@ def render_mostlikely(scenario: str, winner_name: str, avatar: bytes = b"", pool
     else:
         draw.ellipse(box, fill="#2f2140")
         initial = (winner_name.strip()[:1] or "?").upper()
-        draw.text((cx, cy), initial, font=_named_font(_BOLD_SANS, 120), fill=pink, anchor="mm")
+        draw_text(draw, (cx, cy), initial, _named_font(_BOLD_SANS, 120), pink, anchor="mm")
     pill = _named_font(_BOLD_SANS, 22)
     tag = "MEYAYA'S PICK"
     tag_w = int(draw.textlength(tag, font=pill)) + 44
@@ -287,14 +288,14 @@ def render_mostlikely(scenario: str, winner_name: str, avatar: bytes = b"", pool
     headline, wrapped, line_h = _fit_lines(draw, scenario, _PARTY, (column, 190), (66, 34), 3)
     y = 104
     for line in wrapped:
-        draw.text((left, y), line, font=headline, fill=cream)
+        draw_text(draw, (left, y), line, headline, cream)
         y += line_h
     divider = max(y + 18, 262)
     draw.line((left, divider, left + 120, divider), fill=pink, width=4)
     name_font, name_lines, _ = _fit_lines(draw, winner_name, _BOLD_SANS, (column, 52), (42, 24), 1)
-    draw.text((left, divider + 22), name_lines[0] if name_lines else "", font=name_font, fill="#ffffff")
+    draw_text(draw, (left, divider + 22), name_lines[0] if name_lines else "", name_font, "#ffffff")
     if pool:
-        draw.text((left, divider + 82), pool, font=_named_font(_BOLD_SANS, 22), fill=muted)
+        draw_text(draw, (left, divider + 82), pool, _named_font(_BOLD_SANS, 22), muted)
     output = BytesIO()
     image.save(output, format="PNG", compress_level=1)
     return output.getvalue()

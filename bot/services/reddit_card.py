@@ -1,7 +1,7 @@
 """Local Reddit thread parody with bounded text and reusable vector icons."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -10,6 +10,13 @@ from typing import cast
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from bot.services.card_renderer import font as _raw_font
 from bot.services.card_renderer import lines as _raw_lines
+from bot.utils.card_text import (
+    CUSTOM_EMOJI_RE,
+    draw_text,
+    measure_text,
+    normalize_card_text,
+    strip_custom_emojis,
+)
 
 type _Font = ImageFont.FreeTypeFont | ImageFont.ImageFont
 
@@ -24,7 +31,8 @@ ORANGE = "#ff5918"
 
 
 def subreddit_name(server: object) -> str:
-    name = "".join(c for c in str(server) if c.isalnum() or c == "_")[:60]
+    clean = strip_custom_emojis(normalize_card_text(server))
+    name = "".join(c for c in clean if c.isalnum() or c == "_")[:60]
     return "r/Ask" + (name or "Server")
 
 
@@ -46,7 +54,7 @@ def _portrait(
     initials: str,
 ) -> None:
     draw.ellipse((x, y, x + size, y + size), fill=PILL)
-    draw.text((x + size / 2, y + size / 2), initials, font=font(32), fill=INK, anchor="mm")
+    draw_text(draw, (x + size / 2, y + size / 2), initials, font(32), INK, anchor="mm")
     if not data or len(data) > 1024 * 1024:
         return
     try:
@@ -110,9 +118,106 @@ def _count(value: int) -> str:
 
 
 def _fit(draw: ImageDraw.ImageDraw, text: str, face: _Font, width: int) -> str:
-    while text and draw.textlength(text, font=face) > width:
+    text = normalize_card_text(text)
+    while text and measure_text(draw, text, face) > width:
         text = text[:-1]
     return text
+
+
+_HEADLINE_EMOJI_SIZE = 46
+
+
+def _decode_emoji(data: bytes, size: int = _HEADLINE_EMOJI_SIZE) -> Image.Image | None:
+    if not data or len(data) > 512 * 1024:
+        return None
+    try:
+        with Image.open(BytesIO(data)) as source:
+            if source.width * source.height > 4_000_000:
+                return None
+            source.thumbnail((128, 128))
+            return ImageOps.contain(source.convert("RGBA"), (size, size), Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        return None
+
+
+def _tokenize_headline(
+    raw_post: str,
+    emoji_images: Mapping[str, Image.Image],
+) -> list[tuple[str, str]]:
+    """Split a Reddit post into normalized words and renderable custom emoji IDs."""
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    for match in CUSTOM_EMOJI_RE.finditer(raw_post):
+        before = normalize_card_text(raw_post[pos : match.start()])
+        for word in before.split():
+            tokens.append(("text", word))
+        eid = match.group(2)
+        if eid in emoji_images:
+            tokens.append(("emoji", eid))
+        pos = match.end()
+    tail = normalize_card_text(raw_post[pos:])
+    for word in tail.split():
+        tokens.append(("text", word))
+    return tokens
+
+
+def _wrap_headline_tokens(
+    draw: ImageDraw.ImageDraw,
+    tokens: Sequence[tuple[str, str]],
+    face: _Font,
+    emoji_images: Mapping[str, Image.Image],
+    max_width: int,
+) -> list[list[tuple[str, str]]]:
+    """Wrap headline words and inline custom emoji images to ``max_width`` pixels."""
+    if not tokens:
+        return []
+    space_w = max(8.0, measure_text(draw, " ", face))
+    rows: list[list[tuple[str, str]]] = []
+    current: list[tuple[str, str]] = []
+    current_w = 0.0
+
+    def _split_word(word: str) -> list[str]:
+        parts: list[str] = []
+        remaining = word
+        while remaining:
+            if measure_text(draw, remaining, face) <= max_width or len(remaining) <= 1:
+                parts.append(remaining)
+                break
+            low, high = 1, len(remaining)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if measure_text(draw, remaining[:mid], face) <= max_width:
+                    low = mid
+                else:
+                    high = mid - 1
+            parts.append(remaining[:low])
+            remaining = remaining[low:]
+        return parts
+
+    expanded: list[tuple[str, str]] = []
+    for kind, val in tokens:
+        if kind == "text" and measure_text(draw, val, face) > max_width:
+            for part in _split_word(val):
+                expanded.append(("text", part))
+        else:
+            expanded.append((kind, val))
+
+    for kind, val in expanded:
+        tok_w = float(emoji_images[val].width) if kind == "emoji" else measure_text(draw, val, face)
+        gap = 0.0
+        if current:
+            prev_kind = current[-1][0]
+            gap = 8.0 if (prev_kind == "emoji" and kind == "emoji") else space_w
+        if current and current_w + gap + tok_w > max_width:
+            rows.append(current)
+            current = [(kind, val)]
+            current_w = tok_w
+        else:
+            current.append((kind, val))
+            current_w += gap + tok_w
+    if current:
+        rows.append(current)
+    return rows
 
 
 def _actions(image: Image.Image, draw: ImageDraw.ImageDraw, x: int, y: int, votes: int) -> None:
@@ -139,16 +244,25 @@ def render_reddit(
     server_icon: bytes = b"",
     comment_votes: int = 1200,
     op_votes: int = 642,
+    custom_emojis: Mapping[str, bytes] | None = None,
 ) -> bytes:
-    username_text = " ".join(str(username).split())[:50] or "member"
-    post_text = " ".join(str(post).split())[:300]
-    comment_text = " ".join(str(comment).split())[:400]
-    op_comment_text = " ".join(str(op_comment).split())[:400] if comment_text else ""
+    username_text = strip_custom_emojis(normalize_card_text(username))[:50] or "member"
+    raw_post = " ".join(str(post).split())[:300]
+    comment_text = strip_custom_emojis(normalize_card_text(comment))[:400]
+    op_comment_text = strip_custom_emojis(normalize_card_text(op_comment))[:400] if comment_text else ""
+    emoji_images: dict[str, Image.Image] = {}
+    if custom_emojis:
+        for eid, raw in custom_emojis.items():
+            decoded = _decode_emoji(raw, _HEADLINE_EMOJI_SIZE)
+            if decoded is not None:
+                emoji_images[str(eid)] = decoded
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    post_rows = lines(measure, post_text, 46, 1180)
+    headline_face = _bold(46)
+    headline_tokens = _tokenize_headline(raw_post, emoji_images)
+    post_token_rows = _wrap_headline_tokens(measure, headline_tokens, headline_face, emoji_images, 1180)
     comment_rows = lines(measure, comment_text, 38, 1040) if comment_text else []
     op_rows = lines(measure, op_comment_text, 38, 1000) if op_comment_text else []
-    pills_y = 194 + len(post_rows)*57 + 43
+    pills_y = 194 + max(1, len(post_token_rows)) * 57 + 43
     divider_y = pills_y + 118
     comment_y = divider_y + 92
     actions_y = comment_y + 76 + len(comment_rows)*51 + 34
@@ -158,20 +272,28 @@ def render_reddit(
     image = Image.new("RGB", (1300, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((20, 26, 1280, height-26), radius=20, outline="#344149", width=1)
-    _portrait(image, draw, server_icon, 56, 54, 108, str(server).strip()[:1].upper() or "S")
-    draw.text((193, 64), _fit(draw, subreddit_name(server), _bold(44), 970), font=_bold(44), fill=INK)
-    draw.text((200, 123), f"u/{username_text}  ·  just now", font=font(31), fill=MUTED)
+    server_initial = (strip_custom_emojis(normalize_card_text(server)).strip()[:1] or "S").upper()
+    _portrait(image, draw, server_icon, 56, 54, 108, server_initial)
+    draw_text(draw, (193, 64), _fit(draw, subreddit_name(server), _bold(44), 970), _bold(44), INK)
+    draw_text(draw, (200, 123), f"u/{username_text}  ·  just now", font(31), MUTED)
     _stamp(image, "dots", 1184, 65, MUTED, 40)
-    # Match bold Reddit headlines while measuring wrapping at the same size.
+    # Render bold Reddit headline with inline custom Discord emojis and Unicode fallback.
     y = 194
-    # Reserve a little extra width for bold glyphs before drawing.
-    for row in post_rows:
-        headline_size = 46
-        face = _bold(headline_size)
-        while draw.textlength(row, font=face) > 1180:
-            headline_size -= 1
-            face = _bold(headline_size)
-        draw.text((58, y), row, font=face, fill=INK)
+    space_w = max(8.0, measure_text(draw, " ", headline_face))
+    for token_row in post_token_rows:
+        cursor = 58.0
+        for idx, (kind, val) in enumerate(token_row):
+            if idx > 0:
+                prev_kind = token_row[idx - 1][0]
+                cursor += 8.0 if (prev_kind == "emoji" and kind == "emoji") else space_w
+            if kind == "emoji":
+                art = emoji_images[val]
+                ey = y + 3 + (_HEADLINE_EMOJI_SIZE - art.height) // 2
+                image.paste(art, (round(cursor), ey), art)
+                cursor += float(art.width)
+            else:
+                draw_text(draw, (cursor, y), val, headline_face, INK)
+                cursor += measure_text(draw, val, headline_face)
         y += 57
     for left, right in ((58,329), (350,555), (576,784)):
         draw.rounded_rectangle((left,pills_y,right,pills_y+77), radius=39, fill=PILL)
@@ -194,18 +316,18 @@ def render_reddit(
         draw.text((badge_x+12,comment_y+20),"APP",font=_bold(26),fill=BACKGROUND)
         draw.text((badge_x+99,comment_y+20),"·  just now",font=font(29),fill=MUTED)
         for index,row in enumerate(comment_rows):
-            draw.text((178,comment_y+76+index*51),row,font=font(38),fill=INK)
+            draw_text(draw,(178,comment_y+76+index*51),row,font(38),INK)
         draw.line((104,comment_y+116,104,actions_y+76),fill="#50616b",width=2)
         _actions(image,draw,178,actions_y,comment_votes)
     if op_comment_text:
         _portrait(image,draw,author_avatar,98,op_y,90,"U")
         handle = _fit(draw,"u/"+username_text,_bold(34),650)
-        draw.text((218,op_y+15),handle,font=_bold(34),fill=INK)
-        badge_x = 218 + int(draw.textlength(handle,font=_bold(34))) + 20
+        draw_text(draw,(218,op_y+15),handle,_bold(34),INK)
+        badge_x = 218 + int(measure_text(draw,handle,_bold(34))) + 20
         draw.text((badge_x,op_y+20),"OP",font=_bold(26),fill="#6da9ff")
         draw.text((badge_x+65,op_y+20),"·  just now",font=font(29),fill=MUTED)
         for index,row in enumerate(op_rows):
-            draw.text((218,op_y+76+index*51),row,font=font(38),fill=INK)
+            draw_text(draw,(218,op_y+76+index*51),row,font(38),INK)
         draw.line((146,op_y+114,146,op_actions_y+52),fill="#50616b",width=2)
         _actions(image,draw,218,op_actions_y,op_votes)
     output = BytesIO()

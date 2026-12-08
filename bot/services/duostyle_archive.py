@@ -12,6 +12,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from bot.services.card_renderer import CardFont, font
 from bot.services.aura_archive import _asset, _serif, _spark
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 type RGB = tuple[int, int, int]
 
@@ -205,7 +206,7 @@ def _centred(
     lines: int = 1,
     anchor: str = "ma",
 ) -> None:
-    value = " ".join(str(text).split())[:180]
+    value = " ".join(normalize_card_text(text).split())[:180]
     family = _serif if serif and all(ord(c) < 0x3000 for c in value) else font
     while True:
         chosen = family(size)
@@ -214,14 +215,14 @@ def _centred(
         row = ""
         for word in words:
             test = (row + " " + word).strip()
-            if row and draw.textlength(test, font=chosen) > width:
+            if row and measure_text(draw, test, chosen) > width:
                 rows.append(row)
                 row = word
             else:
                 row = test
         rows.append(row)
         if size <= 14 or (
-            len(rows) <= lines and all(draw.textlength(row, font=chosen) <= width for row in rows)
+            len(rows) <= lines and all(measure_text(draw, row, chosen) <= width for row in rows)
         ):
             break
         size -= 1
@@ -230,14 +231,14 @@ def _centred(
         step = size + 7
         top = y - (len(shown) - 1) * step / 2
         for i, row in enumerate(shown):
-            while draw.textlength(row, font=chosen) > width and len(row) > 1:
+            while measure_text(draw, row, chosen) > width and len(row) > 1:
                 row = row[:-2] + "…"
-            draw.text((cx, top + i * step), row, font=chosen, fill=color, anchor="mm")
+            draw_text(draw, (cx, top + i * step), row, chosen, color, anchor="mm")
         return
     for i, row in enumerate(shown):
-        while draw.textlength(row, font=chosen) > width and len(row) > 1:
+        while measure_text(draw, row, chosen) > width and len(row) > 1:
             row = row[:-2] + "…"
-        draw.text((cx, y + i * (size + 7)), row, font=chosen, fill=color, anchor=anchor)
+        draw_text(draw, (cx, y + i * (size + 7)), row, chosen, color, anchor=anchor)
 
 
 def _identity(image: Image.Image, visual: Any, x: int, accent: str) -> None:

@@ -10,6 +10,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from bot.services.card_renderer import CardFont, font
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 SIZE=(1500,1000)
 PORTRAIT=(98,182,540)
@@ -34,12 +35,12 @@ def _text(
     serif: bool = True,
 ) -> None:
     x,y,width,height=box
-    text=' '.join(str(value).split())[:180]
+    text=' '.join(normalize_card_text(value).split())[:180]
     def wrap(chosen: CardFont) -> list[str]:
         rows: list[str]=[]; row=''
         for word in text.split():
             candidate=(row+' '+word).strip()
-            if row and draw.textlength(candidate,font=chosen)>width:
+            if row and measure_text(draw,candidate,chosen)>width:
                 rows.append(row);row=word
             else:
                 row=candidate
@@ -49,15 +50,15 @@ def _text(
     while True:
         chosen=family(size)
         rows=wrap(chosen)
-        if size<=minimum or (len(rows)*(size+7)<=height and all(draw.textlength(row,font=chosen)<=width for row in rows)):
+        if size<=minimum or (len(rows)*(size+7)<=height and all(measure_text(draw,row,chosen)<=width for row in rows)):
             break
         size-=1
     count=max(1,height//(size+7))
     rows=rows[:count]
     for index,row in enumerate(rows):
-        while row and draw.textlength(row,font=chosen)>width:
+        while row and measure_text(draw,row,chosen)>width:
             row=row[:-2]+'…'
-        draw.text((x,y+index*(size+7)),row,font=chosen,fill=color)
+        draw_text(draw,(x,y+index*(size+7)),row,chosen,color)
 
 
 def _spark(draw: ImageDraw.ImageDraw, x: float, y: float, r: float, color: str) -> None:

@@ -21,6 +21,7 @@ from bot.services.duostyle_archive import _mix as _raw_mix
 from bot.services.duostyle_archive import _rgb as _raw_rgb
 from bot.services.duostyle_archive import theme as _raw_theme
 from bot.services.profile_aesthetic import ProfileVisual
+from bot.utils.card_text import draw_text, normalize_card_text
 from bot.utils.image_work import BoundedImageGate, image_work
 
 type _Font = ImageFont.FreeTypeFont | ImageFont.ImageFont
@@ -97,9 +98,8 @@ def render_header(visual: ProfileVisual, titles: Sequence[str]) -> bytes:
     art = _asset(visual.avatar)
     if art is None:
         art = Image.new("RGBA", (360, 360), visual.palette[3])
-        ImageDraw.Draw(art).text(
-            (180, 180), visual.name[:1] or "?", font=_serif(110), anchor="mm", fill=accent
-        )
+        initial = (normalize_card_text(visual.name).strip()[:1] or "?").upper()
+        draw_text(ImageDraw.Draw(art), (180, 180), initial, _serif(110), accent, anchor="mm")
     art = ImageOps.fit(art, (360, 360), method=Image.Resampling.LANCZOS)
     mask = Image.new("L", (360, 360))
     ImageDraw.Draw(mask).ellipse((0, 0, 359, 359), fill=255)

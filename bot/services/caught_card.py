@@ -12,6 +12,7 @@ from secrets import choice
 from PIL import Image, ImageDraw, ImageOps
 
 from bot.services.card_renderer import font, lines
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 SIZE = (960, 640)
 SCALE = 2
@@ -101,11 +102,12 @@ class Canvas:
         fill: str = "#e7f8f4",
         anchor: str | None = None,
     ) -> None:
-        self.draw.text(
+        draw_text(
+            self.draw,
             (xy[0] * SCALE, xy[1] * SCALE),
             text,
-            font=font(size * SCALE),
-            fill=fill,
+            font(size * SCALE),
+            fill,
             anchor=anchor,
         )
 
@@ -169,7 +171,7 @@ def render_caught(
     case = incident or choose_incident()
     if case.scene not in {"pantry", "arcade", "server"}:
         raise ValueError("Unknown caught scene")
-    suspect = " ".join(str(name).split())[:48] or "Member"
+    suspect = " ".join(normalize_card_text(name).split())[:48] or "Member"
     when = timestamp or datetime.now(UTC)
     image = scene_background(case.scene).copy()
     c = Canvas(image)
@@ -212,7 +214,7 @@ def render_caught(
     c.text((38, 485), "SUSPECT", 11, "#7ea4a2")
     # Name and prose are measured before drawing; long names cannot clip the HUD.
     for size in range(23, 5, -1):
-        if c.draw.textlength(suspect, font=font(size * SCALE)) <= 360 * SCALE:
+        if measure_text(c.draw, suspect, font(size * SCALE)) <= 360 * SCALE:
             break
     c.text((38, 507), suspect, size)
     c.text((420, 485), "INCIDENT REPORT", 11, "#7ea4a2")

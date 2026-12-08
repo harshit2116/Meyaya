@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from bot.services.aura_archive import _asset, _serif, _text
 from bot.services.card_renderer import CardFont, font
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text
 
 SIZE = (1672, 941)
 ASSETS = Path(__file__).resolve().parents[1] / "assets/celestial/besties"
@@ -69,9 +70,8 @@ def _avatar(data: bytes | None, name: str) -> Image.Image:
     art = _asset(data)
     if art is None:
         art = Image.new("RGBA", (400, 400), "#4a3b50")
-        ImageDraw.Draw(art).text(
-            (200, 200), name[:1] or "?", font=_serif(120), anchor="mm", fill="#f6d9e5"
-        )
+        initial = (normalize_card_text(name).strip()[:1] or "?").upper()
+        draw_text(ImageDraw.Draw(art), (200, 200), initial, _serif(120), "#f6d9e5", anchor="mm")
     result = Image.new("RGBA", art.size, "#302836")
     result.alpha_composite(art)
     return result
@@ -103,7 +103,7 @@ def _hand_line(
     color: str = INK,
     heart: bool = False,
 ) -> None:
-    text = " ".join(str(value).split())[:100]
+    text = " ".join(normalize_card_text(value).split())[:100]
     canvas = Image.new("RGBA", (width, 76))
     draw = ImageDraw.Draw(canvas)
     chosen: CardFont = _hand(size)
@@ -111,15 +111,15 @@ def _hand_line(
     # changing the bundled handwritten look for Latin-script names.
     if any(ord(c) > 0x2FFF for c in text):
         chosen = font(size)
-    while size > 18 and draw.textlength(text, font=chosen) > width - (48 if heart else 12):
+    while size > 18 and measure_text(draw, text, chosen) > width - (48 if heart else 12):
         size -= 1
         chosen = font(size) if any(ord(c) > 0x2FFF for c in text) else _hand(size)
-    while len(text) > 1 and draw.textlength(text, font=chosen) > width - (48 if heart else 12):
+    while len(text) > 1 and measure_text(draw, text, chosen) > width - (48 if heart else 12):
         text = text[:-2] + "…"
     name_center = width / 2 - (14 if heart else 0)
-    draw.text((name_center, 38), text, font=chosen, fill=color, anchor="mm")
+    draw_text(draw, (name_center, 38), text, chosen, color, anchor="mm")
     if heart:
-        text_width = draw.textlength(text, font=chosen)
+        text_width = measure_text(draw, text, chosen)
         hx = name_center + text_width / 2 + 21
         points: list[tuple[float, float]] = []
         for step in range(81):

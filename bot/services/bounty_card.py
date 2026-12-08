@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 
 from bot.services.aura_archive import _asset
 from bot.services.card_renderer import CardFont, font
+from bot.utils.card_text import draw_text, measure_text, normalize_card_text, split_font_runs
 
 POSTER_SIZE = (900, 1260)
 PHOTO_BOX = (82, 238, 818, 768)  # 736 x 530
@@ -261,8 +262,9 @@ _TIER_NAME_TEMPLATES: dict[str, tuple[str, ...]] = {
 
 def extract_first_name(value: str, *, max_len: int = 12) -> str:
     """Keep only the clean first name so long names like 'Ayaya the great' become 'AYAYA'."""
+    normalized = normalize_card_text(value)
     cleaned = "".join(
-        ch for ch in str(value) if unicodedata.category(ch) not in {"So", "Mn", "Cf", "Cc"}
+        ch for ch in normalized if unicodedata.category(ch) not in {"So", "Mn", "Cf", "Cc"}
     )
     # Split on whitespace first; if it's one long underscore-joined handle, split on '_' too.
     words = [w.strip("·•|-_.,!?\"'()[]{}") for w in cleaned.split()]
@@ -370,8 +372,9 @@ def roll_bounty(display_name: str = "", *, user_id: int | None = None) -> Bounty
 
 
 def _clean_poster_name(value: str, limit: int = 28) -> str:
+    normalized = normalize_card_text(value)
     cleaned = "".join(
-        ch for ch in str(value) if unicodedata.category(ch) not in {"So", "Mn", "Cf", "Cc"}
+        ch for ch in normalized if unicodedata.category(ch) not in {"So", "Mn", "Cf", "Cc"}
     )
     words = [w for w in cleaned.split() if w]
     if not words:
@@ -409,25 +412,28 @@ def _render_stretched_text(
     max_width: int | None = None,
 ) -> Image.Image:
     """Render bold serif text with optional letter-spacing and horizontal condensation."""
+    text = normalize_card_text(text)
     chosen = _pick_poster_font(text, size)
     probe = ImageDraw.Draw(Image.new("RGBA", (16, 16)))
 
     if tracking > 0 and len(text) > 1:
-        advances = [max(1, round(probe.textlength(ch, font=chosen))) for ch in text]
-        raw_w = sum(advances) + tracking * (len(text) - 1) + 24
+        chars = [ch for ch in text if ch.isspace() or split_font_runs(ch, chosen)]
+        if not chars:
+            chars = ["?"]
+        advances = [max(1, round(measure_text(probe, ch, chosen))) for ch in chars]
+        raw_w = sum(advances) + tracking * (len(chars) - 1) + 24
         raw_h = round(size * 1.45) + 20
         canvas = Image.new("RGBA", (raw_w, raw_h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(canvas)
         cx = 12
-        for ch, adv in zip(text, advances, strict=True):
-            draw.text((cx, 8), ch, font=chosen, fill=color)
+        for ch, adv in zip(chars, advances, strict=True):
+            draw_text(draw, (cx, 8), ch, chosen, color)
             cx += adv + tracking
     else:
-        bbox = probe.textbbox((0, 0), text, font=chosen)
-        raw_w = max(8, round(bbox[2] - bbox[0]) + 24)
-        raw_h = max(8, round(bbox[3] - bbox[1]) + 24)
+        raw_w = max(8, round(measure_text(probe, text, chosen)) + 32)
+        raw_h = max(8, round(size * 1.6) + 24)
         canvas = Image.new("RGBA", (raw_w, raw_h), (0, 0, 0, 0))
-        ImageDraw.Draw(canvas).text((12 - bbox[0], 12 - bbox[1]), text, font=chosen, fill=color)
+        draw_text(ImageDraw.Draw(canvas), (16, 12), text, chosen, color)
 
     trim = canvas.getbbox()
     if trim is not None:
