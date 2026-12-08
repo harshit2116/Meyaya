@@ -830,30 +830,6 @@ class FantasyCog(commands.Cog):
             view.finish()
 
     @commands.hybrid_command(  # type: ignore[arg-type]
-        description="Challenge Meyaya or Veyra, or witness their world-shattering clash."
-    )
-    @commands.guild_only()
-    @commands.cooldown(1, 30, commands.BucketType.user)
-    async def bossfight(
-        self,
-        ctx: commands.Context[Any],
-        boss: Literal["meyaya", "veyra", "clash"] = "veyra",
-    ) -> None:
-        await ctx.defer()
-        await self.start_patron_encounter(
-            ctx, "veyra" if boss == "clash" else boss, clash=boss == "clash"
-        )
-
-    @commands.command(
-        hidden=True, description="Witness Meyaya versus Veyra: Origin clashes with Erasure."
-    )
-    @commands.guild_only()
-    @commands.cooldown(1, 60, commands.BucketType.guild)
-    async def bossbattle(self, ctx: commands.Context[Any]) -> None:
-        await ctx.defer()
-        await self.start_patron_encounter(ctx, "veyra", clash=True)
-
-    @commands.hybrid_command(  # type: ignore[arg-type]
         description="View the soul-bound guardian linked to an awakening."
     )
     @commands.cooldown(1, 8, commands.BucketType.user)

@@ -902,10 +902,13 @@ class ChatCog(commands.Cog):
                 return None
             build_llm = getattr(self.bot, "build_llm_provider", None)
             llm_provider = build_llm() if callable(build_llm) else None
+            build_decisions = getattr(self.bot, "build_decision_service", None)
+            decisions = build_decisions() if callable(build_decisions) else None
             return await fetch_live_chat_context(
                 llm_provider,
                 query=user_text,
                 http_session=getattr(self.bot, "http_session", None),
+                decisions=decisions,
             )
 
         source_messages = [entry.message for entry in batch] if batch else [message]

@@ -21,10 +21,10 @@ ROTATION_MINUTES = 5
 
 # Activity names follow Discord's Playing/Watching/Streaming label.
 PRESENCES = (
-    (discord.ActivityType.playing, "Uma Samba! Try uwu samba or uwu disco"),
-    (discord.ActivityType.watching, "your friends spin on uwu disco"),
+    (discord.ActivityType.playing, "Uma Samba! Try uwu samba"),
+    (discord.ActivityType.watching, "your friends try uwu bounty"),
     (discord.ActivityType.streaming, "Origin.exe | endings are negotiable"),
-    (discord.ActivityType.playing, "concert mode in VC! Try uwu sing"),
+    (discord.ActivityType.playing, "live voice chat in VC! Try uwu join"),
     (discord.ActivityType.watching, "your profile drip on uwu profilecheck"),
     (discord.ActivityType.streaming, "the bloopers between your character arcs"),
     (discord.ActivityType.playing, "fact detective! Reply with uwu checkclaim"),

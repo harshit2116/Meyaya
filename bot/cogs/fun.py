@@ -22,10 +22,8 @@ from bot.app import MeyayaBot
 from bot.logging.telemetry import discord_context
 from bot.prompts.composer import build_system_instruction
 from bot.services.disco_party import (
-    DEFAULT_AUDIO_PATH,
     DiscoBusyError,
     DiscoDancer,
-    DiscoPartyRenderer,
     fetch_avatar_bytes,
 )
 from bot.services.solosamba import (
@@ -88,12 +86,7 @@ class FunCog(commands.Cog):
         self.pair_views: set[Any] = set()
         self._random_pair_picker: Any = None
         settings = getattr(bot, "settings", None)
-        audio_cfg = getattr(settings, "disco_audio_path", "") if settings is not None else ""
         ffmpeg_bin = getattr(settings, "ffmpeg_executable", "ffmpeg") if settings else "ffmpeg"
-        self._disco_renderer = DiscoPartyRenderer(
-            audio_path=Path(audio_cfg) if audio_cfg else DEFAULT_AUDIO_PATH,
-            ffmpeg_executable=ffmpeg_bin,
-        )
         ss_video_cfg = getattr(settings, "solosamba_video_path", "") if settings is not None else ""
         self._solosamba_renderer = SoloSambaRenderer(
             base_video_path=Path(ss_video_cfg) if ss_video_cfg else DEFAULT_BASE_VIDEO_PATH,
@@ -799,109 +792,6 @@ class FunCog(commands.Cog):
             )
             for member, avatar in zip(members, avatars, strict=True)
         ]
-
-    async def _run_disco_render(
-        self,
-        ctx: Any,
-        explicit_members: tuple[discord.Member | None, ...],
-    ) -> None:
-        if ctx.guild is None or not isinstance(ctx.author, discord.Member):
-            await ctx.send("This command can only be used in a server.", ephemeral=True)
-            return
-        missing = missing_text_permissions(ctx.channel, ctx.guild.me, require_attach=True)
-        if missing:
-            ch_name = f"#{getattr(ctx.channel, 'name', 'this-channel')}"
-            await ctx.send(
-                format_missing_permissions(missing, ch_name, "post the disco party video"),
-                ephemeral=True,
-            )
-            return
-        if not self._disco_renderer.stage_path.exists():
-            await ctx.send(
-                "The disco stage assets are not available on this host right now.",
-                ephemeral=True,
-            )
-            return
-
-        await ctx.defer()
-        chosen = await self._collect_party_members(
-            ctx,
-            explicit_members,
-            max_members=6,
-            autofill_limit=5,
-        )
-
-        async def _retry(interaction: discord.Interaction) -> None:
-            retry_ctx = RetryContextAdapter(self.bot, interaction, command=self.disco)
-            await self._run_disco_render(retry_ctx, explicit_members)
-
-        retry_view = RetryRenderView(bot=self.bot, owner_id=ctx.author.id, retry_callback=_retry)
-        async with RenderStatus(
-            ctx,
-            "🪩 Loading avatars and lighting up the 3D rainbow disco floor...",
-        ) as status:
-            dancers = await self._build_dancers(chosen)
-            dancers.append(DiscoDancer(user_id=0, display_name="Meyaya", is_meyaya=True))
-            await status.update(
-                f"🎬 Rendering 3D Chaotic Samba with **{len(chosen)} dancers + Meyaya**..."
-            )
-            upload_limit = (
-                getattr(ctx.interaction, "filesize_limit", None) or ctx.guild.filesize_limit
-            )
-            try:
-                video_bytes = await self._disco_renderer.render(dancers, max_bytes=upload_limit)
-            except DiscoBusyError as exc:
-                retry_view.message = await ctx.send(
-                    f"⏳ {exc}",
-                    view=retry_view,
-                    ephemeral=True,
-                )
-                return
-            if not video_bytes:
-                retry_view.message = await ctx.send(
-                    "⚠️ The disco video timed out or hit a snag - click **Retry** to spin it again!",
-                    view=retry_view,
-                    ephemeral=True,
-                )
-                return
-
-            names = [member.display_name for member in chosen] + ["Meyaya"]
-            remember_command_result(
-                ctx,
-                dancers=names,
-                mode="3d_samba_disco",
-            )
-            await send_native_file(
-                ctx,
-                content=f"🕺 **Samba Disco Party!** Starring {', '.join(names)}",
-                file=discord.File(BytesIO(video_bytes), filename="meyaya-disco.mp4"),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-
-    @commands.hybrid_command(  # type: ignore[arg-type]
-        name="disco",
-        aliases=["party", "danceparty"],
-        description="Create a rainbow disco dance party video starring Meyaya and server members.",
-    )
-    @commands.cooldown(1, 30, commands.BucketType.member)
-    @app_commands.describe(
-        member1="Optional server member to invite onto the dance floor",
-        member2="Optional second member",
-        member3="Optional third member",
-        member4="Optional fourth member",
-        member5="Optional fifth member",
-    )
-    @commands.guild_only()
-    async def disco(
-        self,
-        ctx: commands.Context[Any],
-        member1: discord.Member | None = None,
-        member2: discord.Member | None = None,
-        member3: discord.Member | None = None,
-        member4: discord.Member | None = None,
-        member5: discord.Member | None = None,
-    ) -> None:
-        await self._run_disco_render(ctx, (member1, member2, member3, member4, member5))
 
     async def _run_samba_render(
         self,

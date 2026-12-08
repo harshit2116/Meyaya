@@ -63,16 +63,16 @@ _TOPIC_COMMANDS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
         ("profilecheck", "aura", "duostyle", "callingcard", "profile"),
     ),
     (
-        frozenset({"sing", "song", "lyrics", "music", "beats", "bgm", "lofi", "voice", "vc", "tts", "speak", "say", "voiceclip", "audio", "talk"}),
-        ("sing", "voiceclip", "bgm", "join", "listen", "voice", "voiceset", "leave"),
+        frozenset({"voice", "vc", "tts", "speak", "say", "voiceclip", "audio", "talk"}),
+        ("voiceclip", "join", "listen", "voice", "voiceset", "leave"),
     ),
     (
         frozenset({"fact", "facts", "factcheck", "check", "claim", "verify", "fake", "true", "false", "argument", "debate", "timeline", "screenshot"}),
         ("checkclaim", "argumenttimeline"),
     ),
     (
-        frozenset({"game", "games", "play", "dungeon", "boss", "bossfight", "duel", "fight", "versus", "rpg", "fantasy", "summon", "awaken", "guardian", "escape", "detective", "scramble", "showdown", "survive", "elation"}),
-        ("dungeon", "bossfight", "versus", "awaken", "summon", "elation", "showdown", "survive", "escape", "detective"),
+        frozenset({"game", "games", "play", "dungeon", "duel", "fight", "versus", "rpg", "fantasy", "summon", "awaken", "guardian", "escape", "detective", "scramble", "showdown", "survive", "elation"}),
+        ("dungeon", "versus", "awaken", "summon", "elation", "showdown", "survive", "escape", "detective"),
     ),
     (
         frozenset({"marry", "marriage", "wedding", "divorce", "vows", "ship", "bestie", "couple", "love", "compatibility"}),
@@ -87,12 +87,12 @@ _TOPIC_COMMANDS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
         ("act", "hug", "kiss", "pat", "slap", "cuddle", "poke", "gif"),
     ),
     (
-        frozenset({"memory", "memories", "remember", "forget", "nickname", "nicknames", "roleplay", "rp"}),
-        ("memories", "nicknames", "nickname", "roleplay"),
+        frozenset({"memory", "memories", "remember", "forget", "nickname", "nicknames"}),
+        ("memories", "nicknames", "nickname"),
     ),
     (
-        frozenset({"fortune", "tarot", "fate", "8ball", "iq", "smart", "dumb", "clown", "roast", "compliment", "rank", "impersonate", "reddit", "duck", "rate", "mostlikely", "disco", "samba", "solosamba", "solo", "ssm", "party", "danceparty", "dance", "beatup", "fold", "whoop", "jump", "bu", "invincible"}),
-        ("samba", "disco", "beatup", "fortune", "tarot", "fate", "8ball", "roast", "compliment", "rate", "reddit", "iq"),
+        frozenset({"fortune", "tarot", "fate", "8ball", "iq", "smart", "dumb", "clown", "roast", "compliment", "rank", "impersonate", "reddit", "duck", "rate", "mostlikely", "samba", "solosamba", "solo", "ssm", "dance", "beatup", "fold", "whoop", "jump", "bu", "invincible"}),
+        ("samba", "beatup", "fortune", "tarot", "fate", "8ball", "roast", "compliment", "rate", "reddit", "iq"),
     ),
     (
         frozenset({"mod", "moderation", "lockdown", "unlock", "raid", "spam", "setup", "serversetup", "prefix", "autoresponder", "blacklist", "chatbind", "admin", "settings", "dashboard", "mention", "ping", "pinging", "without", "auto", "bind"}),
@@ -185,7 +185,7 @@ def command_knowledge(
             f"Meyaya's complete public command catalog (written prefix '{clean_prefix}', not permission to execute): "
             + _group_catalog(catalog, clean_prefix),
             f"When a member asks what you can do or asks for a feature/command, suggest the exact real "
-            f"command(s) in written prefix format (for example: '{_format_written(clean_prefix, 'sing <topic>')}', "
+            f"command(s) in written prefix format (for example: '{_format_written(clean_prefix, 'voiceclip <text>')}', "
             f"'{_format_written(clean_prefix, 'profilecheck')}', '{_format_written(clean_prefix, 'checkclaim')}'). "
             f"Recommend real commands from this catalog only. Use {_format_written(clean_prefix, 'help <name>')} "
             "(or /help command:<name>) for exact options, permissions, and cooldowns. "

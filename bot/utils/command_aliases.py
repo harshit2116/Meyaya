@@ -10,7 +10,7 @@ SHORT_COMMANDS = {
     "compliment": "cm", "summon": "su", "impersonate": "im",
     "tarot": "tr", "fate": "ft", "guardian": "gd", "awaken": "aw",
     "fantasyprofile": "fp", "rebirth": "rb", "dungeon": "dg", "versus": "vs",
-    "bossfight": "bf", "rank": "rk", "escape": "es", "detective": "dt",
+    "rank": "rk", "escape": "es", "detective": "dt",
     "personalitytest": "pt", "argumenttimeline": "at", "chatblacklist": "cbl",
     "moderation": "mod", "lockdown": "ld", "unlock": "ul",
     "raidlockdown": "rld", "raidunlock": "ru", "chatbind": "cb",
@@ -27,8 +27,8 @@ SHORT_COMMANDS = {
     "marry": "my", "marriage": "mg", "renewvows": "rv", "divorce": "dv",
     "showdown": "sw", "excuse": "ex", "survive": "sv", "endgame": "eg",
     "court": "ct", "setcourt": "sct", "removecourt": "rc", "checkclaim": "ck",
-    "memories": "mem", "nicknames": "nks", "roleplay": "rp",
-    "voiceset": "vset", "voicecheck": "vck",
+    "memories": "mem", "nicknames": "nks",
+    "voiceset": "vset",
     "prefix": "px",
 }
 

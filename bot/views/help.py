@@ -85,14 +85,11 @@ def build_help_embed(
             "ship": "ship @Alex @Sam",
             "bestiescore": "bestie random",
             "rate": "rate pineapple pizza",
-            "sing": "sing late night lofi | neon lights and rain",
             "voiceclip": "voiceclip dramatic | Hello everyone!",
             "reddit": "reddit AITA for stealing the last slice?",
             "gif": "gif happy dance",
-            "roleplay": "roleplay alya hey how was class today?",
             "beatup": "beatup @Alex",
             "samba": "samba @Alex",
-            "disco": "disco @Alex @Sam",
             "argumenttimeline": "argumenttimeline https://discord.com/channels/123/456/789",
             "checkclaim": "checkclaim https://discord.com/channels/123/456/789",
         }
@@ -215,7 +212,7 @@ def build_help_embed(
 # ordered by user interest (popular fun & visuals first, admin last).
 DIRECTORY_PAGES = (
     ("Fun & Visuals", ("Fun and Scores", "Profile Studio", "Social", "Daily Picks", "Fortune / Tarot")),
-    ("Social & Games", ("Relationships", "Multiplayer Games", "Single Player Games", "Meyaya Court", "Roleplay", "Social Reactions")),
+    ("Social & Games", ("Relationships", "Multiplayer Games", "Single Player Games", "Meyaya Court", "Social Reactions")),
     ("Fantasy RPG", ("Fantasy / Profile",)),
     ("Voice & Utility", ("Voice Chat", "Essentials", "Memory", "Fact Checking", "Server Admin")),
 )

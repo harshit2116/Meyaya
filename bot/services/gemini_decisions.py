@@ -191,3 +191,26 @@ class GeminiDecisionService:
         if scores is None or "worth_replying" not in scores:
             return None
         return scores["worth_replying"] >= 0.55
+
+    async def needs_web_search(self, content: str) -> bool | None:
+        """Gate live web search grounding so daily grounded quota is spent on real factual lookups."""
+
+        scores = await self.evaluate_noul(
+            content,
+            {
+                "needs_live_search": (
+                    "Does this Discord message ask for up-to-date real-world facts, news, "
+                    "release dates, patch notes, scores, prices, current officeholders, or "
+                    "recent events that require a live web search, rather than personal chat, "
+                    "opinions, jokes, roleplay, or Discord server banter?"
+                )
+            },
+        )
+        if scores is None or "needs_live_search" not in scores:
+            return None
+        prob = scores["needs_live_search"]
+        if prob >= 0.60:
+            return True
+        if prob <= 0.35:
+            return False
+        return None

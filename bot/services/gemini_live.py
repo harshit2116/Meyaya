@@ -6,7 +6,7 @@ import asyncio
 import logging
 import queue
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from bot.logging.telemetry import event
@@ -60,12 +60,19 @@ class GeminiLiveSession:
         key_pool: Any = None,
         on_transcription: TranscriptionCallback | None = None,
         fallback_model: str | None = None,
+        fallback_models: Sequence[str] = (),
     ) -> None:
         self.api_key = api_key
         self.key_pool: Any = key_pool
         self._key_index: int | None = None
         self.model = model
-        self.fallback_model = (fallback_model or "").strip() or None
+        ordered_fallbacks: list[str] = []
+        for candidate in (*fallback_models, fallback_model or ""):
+            cleaned = str(candidate).strip()
+            if cleaned and cleaned != model and cleaned not in ordered_fallbacks:
+                ordered_fallbacks.append(cleaned)
+        self.fallback_models: tuple[str, ...] = tuple(ordered_fallbacks)
+        self.fallback_model = self.fallback_models[0] if self.fallback_models else None
         self.guild_id = guild_id
         self.channel_id = channel_id
         self.voice_name = voice_name
@@ -192,8 +199,9 @@ class GeminiLiveSession:
     async def _open_connection(self) -> None:
         assert self._client is not None
         candidates = [self.model]
-        if self.fallback_model and self.fallback_model != self.model:
-            candidates.append(self.fallback_model)
+        for fallback in (*self.fallback_models, self.fallback_model or ""):
+            if fallback and fallback not in candidates:
+                candidates.append(fallback)
         last_exc: Exception | None = None
         for idx, candidate in enumerate(candidates):
             logger.info(

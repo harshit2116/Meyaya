@@ -83,6 +83,7 @@ class Settings(BaseSettings):
         "gemini-3-flash-preview": {"rpm": 5, "rpd": 20},
         "gemini-3.5-flash": {"rpm": 5, "rpd": 20},
         "gemini-2.5-flash": {"rpm": 5, "rpd": 20},
+        "gemini-2.5-flash-lite": {"rpm": 10, "rpd": 20},
         "gemma-4-26b-a4b-it": {"rpm": 30, "rpd": 14400},
         "gemma-4-31b-it": {"rpm": 30, "rpd": 14400},
         "gemini-decision-1": {"rpm": 200, "rpd": 10000},
@@ -115,34 +116,45 @@ class Settings(BaseSettings):
     )
     gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
     gemini_fast_model: str = Field(default="gemini-3.1-flash-lite", alias="GEMINI_FAST_MODEL")
-    gemini_light_model: str = Field(default="gemma-4-26b-a4b-it", alias="GEMINI_LIGHT_MODEL")
+    gemini_light_model: str = Field(default="gemma-4-31b-it", alias="GEMINI_LIGHT_MODEL")
     gemini_light_fallback_models: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["gemma-4-31b-it"],
+        default_factory=lambda: ["gemma-4-26b-a4b-it"],
         alias="GEMINI_LIGHT_FALLBACK_MODELS",
     )
-    gemini_reasoning_model: str = Field(default="gemini-3.6-flash", alias="GEMINI_REASONING_MODEL")
+    gemini_reasoning_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_REASONING_MODEL")
     gemini_reasoning_fallback_models: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3-flash-preview",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3.8-flash",
         ],
         alias="GEMINI_REASONING_FALLBACK_MODELS",
     )
-    gemini_grounded_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_GROUNDED_MODEL")
+    gemini_grounded_model: str = Field(
+        default="gemini-2.5-flash-lite", alias="GEMINI_GROUNDED_MODEL"
+    )
     gemini_grounded_fallback_models: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
+            "gemini-3.8-flash",
             "gemini-3.6-flash",
             "gemini-4-hydrogen",
-            "gemini-3-flash-preview",
         ],
         alias="GEMINI_GROUNDED_FALLBACK_MODELS",
     )
     gemini_live_model: str = Field(
-        default="gemini-3.8-live", alias="GEMINI_LIVE_MODEL"
+        default="gemini-4-live", alias="GEMINI_LIVE_MODEL"
     )
     gemini_live_fallback_model: str = Field(
-        default="gemini-2.5-flash-native-audio-latest", alias="GEMINI_LIVE_FALLBACK_MODEL"
+        default="gemini-3.8-live", alias="GEMINI_LIVE_FALLBACK_MODEL"
+    )
+    gemini_live_fallback_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "gemini-3.8-live",
+            "gemini-2.5-flash-native-audio-latest",
+        ],
+        alias="GEMINI_LIVE_FALLBACK_MODELS",
     )
     gemini_embedding_model: str = Field(
         default="gemini-embedding-2", alias="GEMINI_EMBEDDING_MODEL"
@@ -163,9 +175,6 @@ class Settings(BaseSettings):
             "gemini-2.5-flash-preview-tts",
         ],
         alias="GEMINI_TTS_FALLBACK_MODELS",
-    )
-    gemini_music_model: str = Field(
-        default="lyria-realtime-exp", alias="GEMINI_MUSIC_MODEL"
     )
     gemini_voice: str = Field(default="Leda", alias="GEMINI_VOICE")
     ffmpeg_executable: str = Field(default="ffmpeg", alias="FFMPEG_EXECUTABLE")
@@ -217,6 +226,7 @@ class Settings(BaseSettings):
         "gemini_light_fallback_models",
         "gemini_reasoning_fallback_models",
         "gemini_grounded_fallback_models",
+        "gemini_live_fallback_models",
         "gemini_tts_fallback_models",
         "fallback_llm_fallback_models",
         mode="before",

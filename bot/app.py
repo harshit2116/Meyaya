@@ -284,6 +284,11 @@ class MeyayaBot(commands.Bot):
             self.http_session,
             default_voice=self.settings.gemini_voice,
             key_pool=shared_key_pool,
+            model_rpd_limits={
+                model: int(limits["rpd"])
+                for model, limits in self.settings.gemini_model_limits.items()
+                if limits.get("rpd", 0) > 0
+            },
         )
         self._profile_aesthetic_service = ProfileAestheticService(self)
         await self._load_guild_prefixes()
@@ -309,7 +314,6 @@ class MeyayaBot(commands.Bot):
         await self.load_extension("bot.cogs.court")
         await self.load_extension("bot.cogs.fact_check")
         await self.load_extension("bot.cogs.memory")
-        await self.load_extension("bot.cogs.roleplay")
         await self.load_extension("bot.cogs.elation")
         await self.load_extension("bot.cogs.chat")
         # Optional monitor cog (watches configured channels)

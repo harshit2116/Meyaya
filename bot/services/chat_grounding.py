@@ -79,6 +79,7 @@ async def fetch_live_chat_context(
     *,
     query: str,
     http_session: aiohttp.ClientSession | None = None,
+    decisions: Any = None,
 ) -> str | None:
     """Fetch brief live web facts for a chat turn; returns None quickly on any issue."""
     if llm is None or not needs_live_web_grounding(query):
@@ -89,6 +90,16 @@ async def fetch_live_chat_context(
     if cached is not None and now - cached[0] < LIVE_CACHE_TTL_SECONDS:
         event("chat_grounding_cache_hit")
         return cached[1]
+    if decisions is not None and not _EXPLICIT_SEARCH_RE.search(query):
+        gate = getattr(decisions, "needs_web_search", None)
+        if callable(gate):
+            try:
+                should_search = await asyncio.wait_for(gate(query), timeout=1.5)
+            except (TimeoutError, Exception):
+                should_search = None
+            if should_search is False:
+                event("chat_grounding_skipped", reason="decision_gate")
+                return None
 
     grounded_fn: Any = getattr(llm, "grounded_generate", None)
     today_str = datetime.now(UTC).strftime("%Y-%m-%d")

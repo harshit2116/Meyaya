@@ -17,12 +17,12 @@ STICKER_NAME = "meyaya_loading"
 SLOW_COMMANDS = frozenset({
     "profile", "profilecheck", "aura", "callingcard", "duostyle",
     "fortune", "tarot", "fate", "guardian", "ship", "bestiescore", "rate",
-    "rank", "roast", "compliment", "roleplay",
+    "rank", "roast", "compliment",
     "checkclaim", "argumenttimeline", "mostlikely", "reddit", "duck",
 })
 # Match callbacks that intentionally defer privately. The first defer fixes
 # response visibility, so a later callback cannot change a public defer.
-PRIVATE_SLASH_COMMANDS = frozenset({"roleplay", "argumenttimeline"})
+PRIVATE_SLASH_COMMANDS = frozenset({"argumenttimeline"})
 
 
 def resolve_loading_sticker(bot: Any, guild: Any) -> Any:

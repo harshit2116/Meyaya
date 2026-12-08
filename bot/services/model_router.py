@@ -32,6 +32,11 @@ LIGHT_FEATURES = frozenset(
         "fun",
         "roast",
         "compliment",
+        "reddit",
+        "rank",
+        "excuse",
+        "survive",
+        "proactive",
     }
 )
 FAST_FEATURES = frozenset(
@@ -53,8 +58,6 @@ REASONING_FEATURES = frozenset(
         "court",
         "social_games",
         "showdown",
-        "excuse",
-        "survive",
     }
 )
 
@@ -349,7 +352,10 @@ class ModelRouter(LLMProvider):
             remaining = timeout_seconds - (asyncio.get_running_loop().time() - started)
             if remaining <= 0:
                 break
-            candidate_budget = remaining / (len(candidates) - index)
+            if index == 0 and len(candidates) > 1 and timeout_seconds >= 1.0:
+                candidate_budget = remaining * 0.65
+            else:
+                candidate_budget = remaining / (len(candidates) - index)
             try:
                 async with asyncio.timeout(candidate_budget):
                     return await candidate.grounded_generate(
