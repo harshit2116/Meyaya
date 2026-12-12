@@ -80,22 +80,13 @@ def soul_embed(
     safe_name = discord.utils.escape_markdown(discord.utils.escape_mentions(name))[:100]
     embed = meyaya_embed(
         "Soul Interface",
-        f"**{safe_name}** · {profile.fantasy_title}\n"
-        f"{theme.symbol} {profile.affinity_name} · Level {profile.level}",
+        f"**{safe_name}** · *{profile.fantasy_title}*\n"
+        f"{theme.symbol} {profile.affinity_name} · Lv. {profile.level} · "
+        f"Rebirths: {getattr(profile, 'rebirth_count', 0) or 0}",
         color=int(theme.color[1:], 16),
         icon="✦",
     )
-    embed.add_field(
-        name="Rebirths", value=str(getattr(profile, "rebirth_count", 0) or 0), inline=True
-    )
     patron = cast(Any, patron_for)(profile)
-    if patron:
-        embed.add_field(
-            name="Alignment",
-            value=f"{patron.icon} **{patron.name} - {patron.subtitle}**\n{patron.oath}",
-            inline=False,
-        )
-        embed.add_field(name=patron.resonance, value=patron.effect, inline=False)
     if tab == "weapon":
         tier = RARITIES.index(profile.weapon_rarity) + 1 if profile.weapon_rarity in RARITIES else 1
         embed.add_field(
@@ -126,18 +117,24 @@ def soul_embed(
         embed.add_field(
             name="Soul-bound guardian",
             value=f"{companion.name} · {companion.affinity_name}\nView `/guardian`",
-            inline=False,
+            inline=True,
+        )
+        embed.add_field(
+            name="Awakened", value=f"<t:{int(profile.awakened_at.timestamp())}:D>", inline=True
         )
         embed.add_field(name="The dormant story", value=profile.description, inline=False)
-        if not patron:
+        if patron:
+            embed.add_field(
+                name="Alignment",
+                value=f"{patron.icon} **{patron.name} - {patron.subtitle}**\n{patron.oath} · *{patron.resonance}*: {patron.effect}",
+                inline=False,
+            )
+        else:
             embed.add_field(
                 name="Alignment",
                 value="Unclaimed - choose through your own `/fantasyprofile`.",
                 inline=False,
             )
-        embed.add_field(
-            name="Awakened", value=f"<t:{int(profile.awakened_at.timestamp())}:D>", inline=True
-        )
         embed.add_field(
             name="Growth",
             value=f"✦ Soul Level {profile.level}\n{cast(Any, xp_progress)(profile)}\n{profile.xp:,} total XP\n"
@@ -168,23 +165,29 @@ def soul_embed(
         if not image:
             embed.add_field(
                 name="Awakened identity",
-                value=f"**{profile.class_name}**\n{profile.subclass_name}\nHP {profile.hp}/{profile.max_hp} · MP {profile.mp}/{profile.max_mp}",
+                value=f"**{profile.class_name}** ({profile.subclass_name})\nHP {profile.hp}/{profile.max_hp} · MP {profile.mp}/{profile.max_mp}",
+                inline=False,
+            )
+            embed.add_field(
+                name="Potential",
+                value=f"**STR** {profile.strength} · **DEX** {profile.dexterity} · **INT** {profile.intelligence} · **VIT** {profile.vitality} · **LCK** {profile.luck}",
+                inline=False,
+            )
+        if patron:
+            embed.add_field(
+                name=f"{patron.icon} {patron.name} · {patron.oath}",
+                value=f"**{patron.resonance}** - {patron.effect}",
                 inline=False,
             )
         embed.add_field(
-            name="Potential",
-            value=f"**STR** {profile.strength}  ·  **DEX** {profile.dexterity}  ·  **INT** {profile.intelligence}\n**VIT** {profile.vitality}  ·  **LCK** {profile.luck}",
-            inline=False,
-        )
-        embed.add_field(
             name="Bound weapon",
-            value=f"**{profile.weapon_name}**\n{profile.weapon_rarity} · {profile.weapon_type}",
-            inline=False,
+            value=f"**{profile.weapon_name}** (+{getattr(profile, 'weapon_level', 0)})\n{profile.weapon_rarity} · {profile.weapon_type}",
+            inline=True,
         )
         embed.add_field(
             name="Awakened arts",
             value=f"Passive · **{profile.passive_name}**\nSignature · **{profile.signature_name}**",
-            inline=False,
+            inline=True,
         )
         reaction_icon = (
             next((str(e) for e in application_emojis(bot) if e.name == "meyaya_yay"), "✦")
