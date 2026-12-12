@@ -75,9 +75,11 @@ class RandomPairView(MeyayaView):
                     embed, file = await self.cog._build_ship_response(first, second, ctx=ctx)
                 else:
                     embed, file = await self.cog._build_bestie_response(first, second, ctx=ctx)
+                self.prepare_pair(ctx)
                 message = await interaction.edit_original_response(
                     embed=embed, attachments=[file] if file is not None else [],
                     view=self, allowed_mentions=discord.AllowedMentions.none())
+                self.accept_pair(ctx)
                 self.message = message
                 if interaction.channel is not None:
                     remember_output_message(
@@ -91,6 +93,7 @@ class RandomPairView(MeyayaView):
             except (commands.CommandError, ImageBusy) as error:
                 await interaction.followup.send(str(error), ephemeral=True)
             except Exception:
+                self.restore_pair()
                 self.present(content=previous[0], embeds=previous[1], media=previous[2])
                 logger.exception('Random %s pair failed in guild=%s', self.kind, self.guild_id)
                 await interaction.followup.send('I could not build a new pair right now. Your previous card is kept; try again shortly.', ephemeral=True)
@@ -98,8 +101,19 @@ class RandomPairView(MeyayaView):
                 if file is not None:
                     file.close()
 
+    def prepare_pair(self, ctx: Any) -> None:
+        """Prepare pair-specific buttons for a reroll."""
+
+    def accept_pair(self, ctx: Any) -> None:
+        """Commit new pair state after Discord accepts the edit."""
+
+    def restore_pair(self) -> None:
+        """Restore controls if the edit failed."""
+
     async def on_timeout(self) -> None:
-        self.random_pair.disabled = True
+        for item in self.children:
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
         self.cog.pair_views.discard(self)
         if self.message is not None:
             try:

@@ -181,6 +181,7 @@ def render_archive(
     traits: str,
     affinity: str,
     class_name: str,
+    secondary: str = "",
 ) -> Image.Image:
     image=_frame().copy()
     draw=ImageDraw.Draw(image)
@@ -204,6 +205,9 @@ def render_archive(
     boxes=((696,304,1444,402),(696,416,1444,536),(696,550,1444,638),(696,652,1444,742))
     headings=('A U R A  A R C H E T Y P E','E S S E N C E','S I G N A T U R E','A F F I N I T Y')
     contents=(title.upper(),energy,traits.replace('•','·'),f'{affinity.upper()} AFFINITY · {class_name.upper()}')
+    if secondary:
+        headings = (*headings[:2], "S I G N A T U R E   A B I L I T Y", "P R I M A R Y    /    S E C O N D A R Y")
+        contents = (*contents[:3], f"{affinity}  /  {secondary}    ·    {class_name}")
     for index,(box,heading,content) in enumerate(zip(boxes,headings,contents,strict=True)):
         _panel(draw,box)
         if index in (0,3):

@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 LOADING_DELAY = 1.0
 STICKER_NAME = "meyaya_loading"
 SLOW_COMMANDS = frozenset({
-    "profile", "profilecheck", "aura", "callingcard", "duostyle",
+    "profile", "profilecheck", "dripcheck", "aura", "callingcard", "duostyle",
     "fortune", "tarot", "fate", "guardian", "ship", "bestiescore", "rate",
     "rank", "roast", "compliment",
     "checkclaim", "argumenttimeline", "mostlikely", "reddit", "duck",

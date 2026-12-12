@@ -59,8 +59,8 @@ def _bot_self_facts(clean_prefix: str) -> str:
 
 _TOPIC_COMMANDS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
     (
-        frozenset({"profile", "profilecheck", "pfp", "avatar", "banner", "decoration", "decorations", "aesthetic", "palette", "card"}),
-        ("profilecheck", "aura", "duostyle", "callingcard", "profile"),
+        frozenset({"profile", "profilecheck", "dripcheck", "drip", "pfp", "avatar", "banner", "decoration", "decorations", "aesthetic", "palette", "card"}),
+        ("profilecheck", "dripcheck", "aura", "duostyle", "callingcard", "profile"),
     ),
     (
         frozenset({"voice", "vc", "tts", "speak", "say", "voiceclip", "audio", "talk"}),

@@ -17,7 +17,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot.app import MeyayaBot
+from bot.services.romcom import Cast
 from bot.services.ship import ShipService
+from bot.services.ship_letter import ship_breakdown
 from bot.services.ship_card import render_ship_card, valid_avatar
 from bot.utils.command_context import remember_command_result
 from bot.utils.embeds import build_ship_embed
@@ -117,7 +119,7 @@ class ShipCog(commands.Cog):
     @commands.command(  # type: ignore[arg-type]
         cls=RandomShipCommand,
         name="ship",
-        description="Measure the romantic chemistry between two members.",
+        description="Cast two members in a rom-com, print a poster or take a compatibility quiz.",
     )
     @app_commands.describe(user_one="First member", user_two="Second member")
     @commands.cooldown(1, 6, commands.BucketType.member)
@@ -133,9 +135,9 @@ class ShipCog(commands.Cog):
         else:
             async with background_typing(ctx.channel):
                 embed, file = await self._build_ship_response(user_one, user_two, ctx=ctx)
-        from bot.views.random_pair import RandomPairView
+        from bot.views.ship import ShipView
 
-        view = RandomPairView(self, getattr(ctx.guild, "id", None), "ship")
+        view = ShipView(self, getattr(ctx.guild, "id", None), getattr(ctx, "_movie_cast", None))
         if file is not None:
             view.message = await ctx.send(
                 embed=embed,
@@ -182,13 +184,21 @@ class ShipCog(commands.Cog):
             label=result.label,
             attachment_filename=FILENAME if file is not None else None,
         )
+        cast = Cast.create(user_one, user_two, result.percentage)
+        embed.title = f"{cast.name}  ·  {cast.movie.trope}"
+        if file is None:
+            stats = ship_breakdown(result.percentage)
+            embed.add_field(name="Cast", value=f"{discord.utils.escape_markdown(user_one.display_name)} & {discord.utils.escape_markdown(user_two.display_name)}")
+            embed.add_field(name="Breakdown", value=" / ".join(f"{k.title()} {v}" for k,v in stats.items()))
         if ctx is not None:
-            from bot.services.ship_letter import ship_breakdown
+            context: Any = ctx
+            context._movie_cast = cast
 
             remember_command_result(
                 ctx, first_id=user_one.id, first_name=user_one.display_name,
                 second_id=user_two.id, second_name=user_two.display_name,
                 score=result.percentage, verdict=result.label,
+                ship_name=cast.name, trope=cast.movie.trope, film=cast.movie.title,
                 breakdown=ship_breakdown(result.percentage),
                 method="Fresh random fun score; self-love scores 100. Breakdown bars are derived from that roll, not real romantic measurements.",
             )
