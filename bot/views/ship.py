@@ -44,6 +44,12 @@ class Ballot(discord.ui.Modal, title="Compatibility Test"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if await self.card.interaction_check(interaction):
+            if any(len(field.values) != 1 for field in self.answers):
+                await interaction.response.send_message(
+                    "Please reopen Compatibility Test and answer all five questions.",
+                    ephemeral=True,
+                )
+                return
             await self.card.submit(
                 interaction, self.cast, tuple(field.values[0] for field in self.answers)
             )
@@ -54,6 +60,12 @@ class ShipView(RandomPairView):
         super().__init__(cog, guild_id, "ship")
         self.votes: dict[int, tuple[str, ...]] = {}
         self.cast = cast
+        for action, button in (
+            ("date", self.date),
+            ("quiz", self.test),
+            ("poster", self.print_poster),
+        ):
+            button.custom_id = f"meyaya:pair:{self.token}:{action}"
         self._previous: tuple[bool, bool, str | None] | None = None
         self.configure(cast)
 
@@ -90,6 +102,9 @@ class ShipView(RandomPairView):
     async def date(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         cast = self.cast
         if cast is None:
+            await interaction.response.send_message(
+                "Open a fresh ship card for this date.", ephemeral=True
+            )
             return
         scene = cast.movie.scene.format(
             a=discord.utils.escape_markdown(cast.first.display_name),

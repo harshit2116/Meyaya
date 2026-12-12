@@ -59,6 +59,7 @@ def build_help_embed(
                 icon="💭",
             )
         usage = command.usage.split(" | ship random")[0]
+        slash_usage = "ship <member> <member>" if command.name == "ship" else usage
         embed = meyaya_embed(
             f"/{command.name}",
             command.description,
@@ -68,7 +69,7 @@ def build_help_embed(
         embed.add_field(
             name="Ways to ask",
             value=(
-                f"`/{usage}`\n"
+                f"`/{slash_usage}`\n"
                 f"`{command_prefix} {usage}`\n"
                 f"`{bot_mention} {usage}`"
             ),
@@ -113,7 +114,10 @@ def build_help_embed(
                 example,
             )
             example = " ".join(example.split())
-        embed.add_field(name="Example", value=f"`{command_prefix} {example}`", inline=False)
+        example_text = f"`{command_prefix} {example}`"
+        if command.name == "ship":
+            example_text = f"`{command_prefix} ship @Alex` pairs you with Alex.\n{example_text}"
+        embed.add_field(name="Example", value=example_text, inline=False)
         registered = bot.get_command(command.name) if bot else None
         permissions: set[str] = set()
         restrictions: set[str] = set()
@@ -128,12 +132,13 @@ def build_help_embed(
                     )
                     for p in slash.parameters
                 )
+                prefix_usage = usage if command.name == "ship" else f"{command.name} {registered.signature}".strip()
                 embed.set_field_at(
                     0,
                     name="Ways to ask",
                     value=(
                         f"`{' '.join(filter(None, (f'/{command.name}', slash_usage)))}`\n"
-                        f"`{' '.join(filter(None, (command_prefix, command.name, registered.signature)))}`"
+                        f"`{command_prefix} {prefix_usage}`"
                     )[:1024],
                     inline=False,
                 )

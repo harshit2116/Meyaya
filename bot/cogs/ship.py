@@ -48,14 +48,22 @@ class ByteCacheEntry:
 
 
 class RandomShipCommand(commands.HybridCommand[Any, ..., Any]):
-    """Accept a prefix-only random pair shortcut without changing slash member options."""
+    """Allow one-member and random prefix shortcuts while keeping both slash pickers."""
 
     async def _parse_arguments(self, ctx: commands.Context[Any]) -> None:
         index = ctx.view.index
         argument = ctx.view.read_rest().strip()
         ctx.view.index = index
         if argument.casefold() != "random":
-            await super()._parse_arguments(ctx)
+            try:
+                await super()._parse_arguments(ctx)
+            except commands.MissingRequiredArgument as exc:
+                if exc.param.name != "user_two":
+                    raise
+                if ctx.guild is None:
+                    raise commands.NoPrivateMessage() from exc
+                # The first mention is already resolved. Insert the sender before it.
+                ctx.args.insert(-1, ctx.author)
             return
         async with background_typing(ctx.channel):
             first, second = await self.cog._random_ship_pair(ctx)

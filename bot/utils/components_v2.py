@@ -313,6 +313,10 @@ def v2_payload(
     editing: bool = False,
 ) -> dict[str, Any]:
     """Normalize one send/edit without changing visibility or file ownership."""
+    # Component and modal replies create new messages. Only edits can reuse
+    # the source message's controls and attachment:// references.
+    if not editing:
+        previous = None
     # Library forwarding methods explicitly pass MISSING for omitted options.
     # Treat those as absent so view-only webhook edits retain their card data.
     result: dict[str, Any] = {key: value for key, value in kwargs.items() if value is not MISSING}

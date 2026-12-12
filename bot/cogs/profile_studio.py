@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections import OrderedDict
+from secrets import SystemRandom
 from collections.abc import Awaitable, Callable
 from io import BytesIO
 from time import monotonic
@@ -31,13 +32,13 @@ from bot.services.profile_cards import (
     profilecheck_feedback,
 )
 from bot.services.aura_reveal import powers, reveal
-from bot.services.dripcheck import spread
+from bot.services.dripcheck import ISSUES, spread
 from bot.services.profile_scoring import CATEGORIES, category_available, profilecheck_points
 from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService
 from bot.utils.command_usage import UsageError
 from bot.utils.command_context import remember_command_result, remember_output_message
-from bot.utils.image_work import ImageBusy, animation_work, image_work
+from bot.utils.image_work import image_work
 from bot.utils.render_status import RenderStatus, ensure_text_permissions, upload_limit_for
 from bot.views.profile_check import ProfileCheckOpinionView, private_review
 
@@ -80,6 +81,22 @@ class ProfileStudioCog(commands.Cog):
             OrderedDict()
         )
         self._profile_renderer = ProfileCheckRenderer()
+
+        self._issues: OrderedDict[tuple[int | None, int], tuple[list[int], int]] = OrderedDict()
+
+    def next_issue(self, guild_id: int | None, target: int) -> int:
+        key = (guild_id, target)
+        deck, last = self._issues.pop(key, ([], -1))
+        if not deck:
+            deck = list(range(len(ISSUES)))
+            SystemRandom().shuffle(deck)
+            if deck[-1] == last:
+                deck[0], deck[-1] = deck[-1], deck[0]
+        issue = deck.pop()
+        self._issues[key] = (deck, issue)
+        if len(self._issues) > 512:
+            self._issues.popitem(last=False)
+        return issue
 
     def recent_review(self, message: discord.Message) -> str | None:
         key = (getattr(message.guild, "id", None), message.channel.id, message.author.id)
@@ -171,7 +188,9 @@ class ProfileStudioCog(commands.Cog):
             limit = interaction.filesize_limit
             checked = visual
             if drip:
-                data, review = await image_work(spread, visual)
+                data, review = await image_work(
+                    spread, visual, self.next_issue(interaction.guild_id, visual.user_id)
+                )
                 filename = "meyaya-dripcheck.jpg"
             else:
                 checked, data, ext = await self._profile_renderer.render(visual, max_bytes=limit)
@@ -184,6 +203,8 @@ class ProfileStudioCog(commands.Cog):
             view = self.review_view(
                 checked, review, interaction.guild_id, interaction.user.id, drip=drip, paired=True
             )
+            if drip and not private_review(interaction):
+                view.open_voting()
             view.message = await interaction.followup.send(
                 file=discord.File(BytesIO(data), filename=filename),
                 view=view,
@@ -228,7 +249,8 @@ class ProfileStudioCog(commands.Cog):
         )
 
     @commands.hybrid_command(  # type: ignore[arg-type]
-        name="dripcheck", description="Make a fashion cover with a signature look and outfit pick."
+        name="dripcheck",
+        description="Get a runway cover, let the server vote and choose hype or a roast.",
     )
     @commands.guild_only()
     @commands.cooldown(1, 12, commands.BucketType.member)
@@ -243,11 +265,12 @@ class ProfileStudioCog(commands.Cog):
         if target is None or ctx.guild is None:
             return
         visual = await self.aesthetics.inspect(target, refresh=True, animated=True)
-        data, review = await image_work(spread, visual)
+        data, review = await image_work(spread, visual, self.next_issue(ctx.guild.id, target.id))
         if len(data) > upload_limit_for(ctx):
             raise commands.CommandError("This channel's upload limit is too small for the cover.")
         remember_command_result(ctx, **review)
         view = self.review_view(visual, review, ctx.guild.id, ctx.author.id, drip=True)
+        view.open_voting()
         view.message = await ctx.send(
             file=discord.File(BytesIO(data), filename="meyaya-dripcheck.jpg"),
             view=view,
@@ -255,7 +278,7 @@ class ProfileStudioCog(commands.Cog):
         )
 
     @commands.hybrid_command(  # type: ignore[arg-type]
-        name="aura", description="Reveal your two elements and signature ability in motion."
+        name="aura", description="Reveal your two elements and signature ability on an aura card."
     )
     @commands.guild_only()
     @commands.cooldown(1, 10, commands.BucketType.member)
@@ -274,10 +297,7 @@ class ProfileStudioCog(commands.Cog):
         visual = await self.aesthetics.inspect(target)
         limit = upload_limit_for(ctx)
         try:
-            try:
-                rendered, ext = await animation_work(reveal, visual, limit)
-            except ImageBusy:
-                rendered, ext = await image_work(reveal, visual, limit, still=True)
+            rendered = await image_work(reveal, visual, limit)
         except ValueError as exc:
             raise commands.CommandError(
                 "I couldn't fit this aura into the channel upload limit."
@@ -287,7 +307,7 @@ class ProfileStudioCog(commands.Cog):
         await self._send_card(
             ctx,
             rendered,
-            f"meyaya-aura.{ext}",
+            "meyaya-aura.png",
             result={
                 "target_id": target.id,
                 "name": visual.name,
