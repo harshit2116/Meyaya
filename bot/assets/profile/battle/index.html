@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meyaya | Battle frame renderer</title>
+<style>
+html {overflow-x:clip}
+body {overflow-x:clip}
+body {margin:0;background:#fff5df;color:#1d1a4a;font:700 16px system-ui;text-align:center}
+main {max-width:440px;margin:auto}
+#stage {height:300px;display:grid;place-items:center}
+sakuga-progress {--sk-progress-width:min(280px,70vw);--sk-fill:#fa6199}
+button {font:inherit;background:#1d1a4a;color:white;padding:12px;border:0;border-radius:12px}
+</style>
+<main>
+<div id="stage"><sakuga-progress label="Rendering the profile battle score reveal" done-label="Ready!"></sakuga-progress></div>
+<button id="start">Render score reveal</button>
+<p role="status" id="result"></p>
+<canvas id="preview" width="440" height="300" style="max-width:100%" hidden aria-label="Rendered battle progress animation"></canvas>
+</main>
+<script src="progress.js"></script>
+<script>
+const el = document.querySelector("sakuga-progress");
+const start = document.querySelector("#start");
+const result = document.querySelector("#result");
+const preview = document.querySelector("#preview");
+let frames = [], playback;
+el.addEventListener("sakuga:done", () => {
+  result.textContent = "Score reveal ready";
+  start.disabled = false;
+  document.body.dataset.ready = "yes";
+  if (!frames.length) return;
+  preview.hidden = false;
+  const ctx = preview.getContext("2d");
+  let index = matchMedia("(prefers-reduced-motion: reduce)").matches ? frames.length - 1 : 0;
+  function paint() {
+    ctx.drawImage(frames[index++], 0, 0);
+    if (index < frames.length) playback = setTimeout(paint, 100);
+  }
+  paint();
+});
+function begin() {
+  clearTimeout(playback);
+  preview.hidden = true;
+  frames = [];
+  el.reset();
+  document.body.dataset.ready = "no";
+  result.textContent = "";
+  start.disabled = true;
+}
+function progress(rendered, total) {
+  el.set(rendered / total);
+}
+// Progress tracks decoded animation frames. Export uses the same callback
+// for the six source captures that establish the component's motion.
+start.addEventListener("click", async () => {
+  begin();
+  try {
+    const sheet = new Image();
+    sheet.src = "frames.png";
+    await sheet.decode();
+    const total = sheet.height / 300;
+    for (let n = 0; n < total; n++) {
+      frames.push(await createImageBitmap(sheet, 0, n * 300, 440, 300));
+      progress(frames.length, total);
+    }
+  } catch {
+    result.textContent = "Unable to prepare animation frames.";
+    start.disabled = false;
+  }
+});
+</script>
+</html>

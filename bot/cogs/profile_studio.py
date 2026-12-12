@@ -38,8 +38,9 @@ from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService
 from bot.utils.command_usage import UsageError
 from bot.utils.command_context import remember_command_result, remember_output_message
-from bot.utils.image_work import image_work
+from bot.utils.image_work import animation_work, image_work
 from bot.utils.render_status import RenderStatus, ensure_text_permissions, upload_limit_for
+from bot.services.profile_battle import render as render_battle
 from bot.views.profile_check import ProfileCheckOpinionView, private_review
 
 
@@ -83,6 +84,51 @@ class ProfileStudioCog(commands.Cog):
         self._profile_renderer = ProfileCheckRenderer()
 
         self._issues: OrderedDict[tuple[int | None, int], tuple[list[int], int]] = OrderedDict()
+
+    @commands.hybrid_command(  # type: ignore[arg-type]
+        name="profilebattle",
+        description="Clash with a member or compare two profiles in a short GIF.",
+    )
+    @commands.guild_only()
+    @commands.cooldown(1, 15, commands.BucketType.member)
+    @app_commands.describe(
+        first="Opponent or first contestant.",
+        second="Optional second contestant",
+    )
+    @discord_context("profile_studio")
+    async def profilebattle(
+        self,
+        ctx: commands.Context[Any],
+        first: discord.Member,
+        second: discord.Member | None = None,
+    ) -> None:
+        if ctx.guild is None or not isinstance(ctx.author, discord.Member):
+            raise commands.NoPrivateMessage()
+        if ctx.interaction is None and ctx.view.read_rest().strip():
+            raise UsageError("Mention one or two members.")
+        if second is None:
+            first, second = ctx.author, first
+        if first.id == second.id or first.bot or second.bot:
+            raise UsageError("Choose two different human members.")
+        if not await ensure_text_permissions(ctx, "post the profile battle"):
+            return
+        await ctx.defer()
+        left, right = await asyncio.gather(
+            self.aesthetics.inspect(first, refresh=True),
+            self.aesthetics.inspect(second, refresh=True),
+        )
+        try:
+            data, ext, players = await animation_work(
+                render_battle, left, right, upload_limit_for(ctx)
+            )
+        except ValueError as exc:
+            raise commands.CommandError(str(exc)) from exc
+        scores = " vs ".join(f"{p.name} {p.score}/100" for p in players)
+        remember_command_result(ctx, scores=scores, first_id=first.id, second_id=second.id)
+        await ctx.send(
+            file=discord.File(BytesIO(data), filename=f"profile-battle.{ext}", description=scores),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     def next_issue(self, guild_id: int | None, target: int) -> int:
         key = (guild_id, target)

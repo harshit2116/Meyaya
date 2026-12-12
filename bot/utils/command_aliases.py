@@ -6,7 +6,7 @@ from typing import Any
 
 SHORT_COMMANDS = {
     "feedback": "fb", "serversetup": "ss", "serverdashboard": "sd",
-    "profilecheck": "pc", "dripcheck": "drip", "aura": "au", "duostyle": "ds", "callingcard": "cc",
+    "profilecheck": "pc", "dripcheck": "drip", "profilebattle": "pb", "aura": "au", "duostyle": "ds", "callingcard": "cc",
     "compliment": "cm", "summon": "su", "impersonate": "im",
     "tarot": "tr", "fate": "ft", "guardian": "gd", "awaken": "aw",
     "fantasyprofile": "fp", "rebirth": "rb", "dungeon": "dg", "versus": "vs",

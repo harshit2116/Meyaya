@@ -79,7 +79,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
 
 COMMAND_ORDER: dict[str, tuple[str, ...]] = {
     "Essentials": ("help", "guide", "profile", "nickname", "gif", "vote", "feedback"),
-    "Profile Studio": ("profilecheck", "dripcheck", "aura", "duostyle", "callingcard"),
+    "Profile Studio": ("profilecheck", "dripcheck", "profilebattle", "aura", "duostyle", "callingcard"),
     "Social": ("roast", "compliment", "rank", "impersonate"),
     "Social Reactions": (
         "act",
@@ -142,6 +142,7 @@ COMMANDS: tuple[HelpCommand, ...] = (
     HelpCommand("serverdashboard", "serverdashboard", "View server limits, activity, and settings.", "Server Admin"),
     HelpCommand("profilecheck", "profilecheck [member]", "Score a member's overall Discord profile look.", "Profile Studio"),
     HelpCommand("dripcheck", "dripcheck [member]", "Get a runway cover, crowd votes and Meyaya's hype or roast.", "Profile Studio"),
+    HelpCommand("profilebattle", "profilebattle <first> [second]", "Challenge a member or compare two looks in a short GIF.", "Profile Studio"),
     HelpCommand("aura", "aura [member]", "Reveal two elements and a signature ability on an aura card.", "Profile Studio"),
     HelpCommand("duostyle", "duostyle @first @second", "Compare two members' profile styles.", "Profile Studio"),
     HelpCommand("callingcard", "callingcard [member]", "Generate a collectible member calling card.", "Profile Studio"),
