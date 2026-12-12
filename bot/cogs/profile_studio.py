@@ -92,8 +92,8 @@ class ProfileStudioCog(commands.Cog):
     @commands.guild_only()
     @commands.cooldown(1, 15, commands.BucketType.member)
     @app_commands.describe(
-        first="Opponent or first contestant.",
-        second="Optional second contestant",
+        first="Your opponent, or the first profile if you choose two.",
+        second="Optional second profile. Leave blank to put yourself first.",
     )
     @discord_context("profile_studio")
     async def profilebattle(
@@ -108,8 +108,8 @@ class ProfileStudioCog(commands.Cog):
             raise UsageError("Mention one or two members.")
         if second is None:
             first, second = ctx.author, first
-        if first.id == second.id or first.bot or second.bot:
-            raise UsageError("Choose two different human members.")
+        if first.id == second.id:
+            raise UsageError("Choose two different profiles.")
         if not await ensure_text_permissions(ctx, "post the profile battle"):
             return
         await ctx.defer()
@@ -118,17 +118,38 @@ class ProfileStudioCog(commands.Cog):
             self.aesthetics.inspect(second, refresh=True),
         )
         try:
-            data, ext, players = await animation_work(
+            battle = await animation_work(
                 render_battle, left, right, upload_limit_for(ctx)
             )
         except ValueError as exc:
             raise commands.CommandError(str(exc)) from exc
-        scores = " vs ".join(f"{p.name} {p.score}/100" for p in players)
+        scores = " vs ".join(f"{p.name} {p.score}/100" for p in battle.players)
         remember_command_result(ctx, scores=scores, first_id=first.id, second_id=second.id)
-        await ctx.send(
-            file=discord.File(BytesIO(data), filename=f"profile-battle.{ext}", description=scores),
-            allowed_mentions=discord.AllowedMentions.none(),
+        left_entry, right_entry = battle.players
+        if left_entry.score == right_entry.score:
+            description = f"Draw: {scores}"
+        else:
+            winner = max(battle.players, key=lambda p: p.score)
+            description = f"Winner: {winner.name} with {winner.score}/100"
+        still = discord.File(BytesIO(battle.still), filename="profile-result.png", description=description)
+        mentions = discord.AllowedMentions.none()
+        if battle.gif is None:
+            await ctx.send(file=still, allowed_mentions=mentions)
+            return
+
+        message = await ctx.send(
+            file=discord.File(BytesIO(battle.gif), filename="profile-battle.gif", description=scores),
+            allowed_mentions=mentions,
         )
+        # Discord provides no playback callback. Start timing after the upload succeeds.
+        await asyncio.sleep(battle.duration_ms / 1000)
+        try:
+            await message.edit(attachments=[still], allowed_mentions=mentions)
+        except discord.NotFound:
+            return  # Respect a deleted battle.
+        except discord.HTTPException as exc:
+            # The non-looping GIF already ends on the same result.
+            logging.getLogger(__name__).warning("Battle result edit failed (HTTP %s)", exc.status)
 
     def next_issue(self, guild_id: int | None, target: int) -> int:
         key = (guild_id, target)

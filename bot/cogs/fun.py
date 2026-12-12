@@ -184,9 +184,12 @@ class FunCog(commands.Cog):
         selected: list[discord.Member | discord.User] = [
             m for m in (member1, member2, member3) if m is not None
         ]
-        selected.extend(getattr(getattr(ctx, "message", None), "mentions", []))
-        if selected and any(m.bot for m in selected):
-            raise UsageError("Choose human members for this one, not bots.")
+        # Discord also includes reply notifications and the bot's command prefix in mentions.
+        scenario_ids = {int(uid) for uid in re.findall(r"<@!?([0-9]{1,20})>", scenario)}
+        selected.extend(
+            m for m in getattr(getattr(ctx, "message", None), "mentions", ())
+            if m.id in scenario_ids
+        )
         if len({m.id for m in selected}) == 1:
             raise UsageError("Pick at least two members, or none to choose from the whole server.")
         try:
@@ -222,7 +225,8 @@ class FunCog(commands.Cog):
             ctx, selected_member_id=winner_id,
             selected_member_name=getattr(winner, "display_name", None), scenario=scenario,
             eligible_members=len(eligible),
-            method="Random choice among eligible human members; a playful result, not a personal assessment.",
+            method=("Random choice among selected members." if selected
+                    else "Random choice among eligible human members."),
         )
         await ctx.send(embed=embed, file=discord.File(BytesIO(png), filename="mostlikely.png"),
                        allowed_mentions=discord.AllowedMentions.none())
@@ -706,12 +710,12 @@ class FunCog(commands.Cog):
         autofill_limit: int = 5,
         fill_remaining: bool = False,
     ) -> list[discord.Member]:
-        explicit = [m for m in explicit_members if m is not None and not m.bot]
+        explicit = [m for m in explicit_members if m is not None]
         chosen: list[discord.Member] = []
         seen_ids: set[int] = set()
 
-        def _add_member(m: discord.Member) -> None:
-            if m.bot or m.id in seen_ids or len(chosen) >= max_members:
+        def _add_member(m: discord.Member, *, allow_bot: bool = False) -> None:
+            if (m.bot and not allow_bot) or m.id in seen_ids or len(chosen) >= max_members:
                 return
             seen_ids.add(m.id)
             chosen.append(m)
@@ -719,7 +723,7 @@ class FunCog(commands.Cog):
         if isinstance(ctx.author, discord.Member):
             _add_member(ctx.author)
         for member in explicit:
-            _add_member(member)
+            _add_member(member, allow_bot=True)
 
         should_autofill = (fill_remaining or not explicit) and len(chosen) < autofill_limit
         if should_autofill and hasattr(ctx.channel, "history"):

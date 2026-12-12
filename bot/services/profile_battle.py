@@ -1,19 +1,20 @@
 """Profile face-off. The web component's frame atlas is built once by export.mjs."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from math import cos, sin, pi
 
-from PIL import Image, ImageDraw, ImageStat
+from PIL import Image, ImageDraw, ImageOps, ImageStat
 
 from bot.services.profile_aesthetic import ProfileVisual, calculate_category_scores
 from bot.services.studio_print import line, portrait
 
 ATLAS = Path(__file__).parents[1] / "assets/profile/battle/frames.png"
-SHADOW = ("#9f3567", "#315798")
-INK, PAPER = "#101126", "#fff5df"
-TEAMS = ("#ff79ac", "#7bd8ff")
+SHADOW = ("#ab4535", "#217177")
+INK, PAPER = "#132337", "#fff5df"
+TEAMS = ("#ff896b", "#67dedb")
 ROWS = ("Readability", "Detail balance", "Contrast", "Color harmony")
 
 
@@ -54,47 +55,21 @@ def _star(d: ImageDraw.ImageDraw, x: int, y: int, r: int, color: str) -> None:
     )
 
 
+@lru_cache(maxsize=1)
 def _arena() -> Image.Image:
-    """Print a mirrored city in two inks with a split moon and an arena floor."""
-    page = Image.new("RGB", (800, 222), INK)
-    for side in range(2):
-        half = Image.new("RGB", (400, 222), SHADOW[side])
-        d = ImageDraw.Draw(half)
-        color = TEAMS[side]
-        for x in range(4, 400, 10):
-            for y in range(4, 126, 10):
-                if (x + y) % 30:
-                    d.ellipse((x, y, x + 1, y + 1), fill=color)
-        d.ellipse((304, 11, 496, 203), fill=color)
-        for y in range(80, 169, 12):
-            d.rectangle((301, y, 400, y + (y - 70) // 13), fill=SHADOW[side])
-        for x in range(0, 400, 26):
-            y = 60 + (x * 13 + side * 29) % 54 + x // 10
-            d.rectangle((x, y, x + 24, 174), fill=INK)
-            d.rectangle((x + 8, y - 7, x + 17, y), fill=INK)
-            d.line((x + 13, y - 18, x + 13, y), fill=INK, width=2)
-            for j in range(y + 5, 169, 9):
-                for k in range(4, 22, 7):
-                    if (j * 11 + k + x) % 5 < 2:
-                        d.rectangle((x + k, j, x + k + 2, j + 3), fill=color)
-        d.rectangle((0, 172, 399, 221), fill=INK)
-        for y in (172, 176, 183, 195, 215):
-            d.line((0, y, 400, y), fill=SHADOW[side], width=2)
-        for x in range(-440, 401, 58):
-            d.line((400, 151, x, 222), fill=SHADOW[side], width=2)
-        for x, y in ((35, 26), (110, 49), (240, 27), (305, 53)):
-            _star(d, x, y, 8, PAPER)
-        page.paste(
-            half if not side else half.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (400 * side, 0)
-        )
-    return page
+    with Image.open(ATLAS.with_name("tournament.png")) as source:
+        return ImageOps.fit(source.convert("RGB"), (800, 656), Image.Resampling.LANCZOS)
 
 
 def _board(left: ProfileVisual, right: ProfileVisual) -> Image.Image:
-    board = Image.new("RGB", (800, 656), INK)
     arena = _arena()
-    board.paste(arena, (0, 433))
-    board.paste(arena.crop((0, 0, 800, 174)), (0, 37))
+    board = arena.copy()
+    # Frame the stands behind the portraits and the arena floor behind the score reveal.
+    board.paste(arena.crop((0, 258, 800, 656)).resize((800, 223), Image.Resampling.LANCZOS), (0, 433))
+    shade = ImageDraw.Draw(board, "RGBA")
+    shade.rectangle((0, 0, 799, 36), fill=(19, 35, 55, 225))
+    shade.rectangle((0, 211, 799, 431), fill=(19, 35, 55, 175))
+    shade.rectangle((0, 398, 799, 431), fill=(19, 35, 55, 140))
     d = ImageDraw.Draw(board)
     line(d, 400, 18, "MEYAYA   /   PROFILE BATTLE", 20, PAPER, 500, anchor="mm")
     for side, v in enumerate((left, right)):
@@ -110,19 +85,14 @@ def _board(left: ProfileVisual, right: ProfileVisual) -> Image.Image:
                 fill=color,
             )
         d.line((mirror(12), 18, mirror(144), 18), fill=color, width=2)
-        for k in range(6):
-            y = 64 + k * 19
-            d.polygon(
-                [(mirror(0), y), (mirror(340 - k % 3 * 36), y + 9), (mirror(0), y + 6)], fill=color
-            )
-        px = 16 if not side else 628
-        d.rectangle((px - 6, 40, px + 161, 207), fill=INK, outline=color, width=3)
-        board.paste(portrait(v.avatar, v.name, 156, INK), (px, 46))
+        px = 94 if not side else 602
+        d.rectangle((px - 5, 42, px + 108, 156), fill=INK, outline=color, width=3)
+        board.paste(portrait(v.avatar, v.name, 104, INK), (px, 47))
         d.polygon(
-            [(mirror(x), y) for x, y in ((173, 89), (351, 89), (329, 159), (173, 159))], fill=INK
+            [(mirror(x), y) for x, y in ((42, 155), (274, 155), (253, 202), (21, 202))], fill=INK
         )
-        d.line((mirror(178), 157, mirror(329), 157), fill=color, width=4)
-        line(d, mirror(255), 123, v.name, 29, PAPER, 156, anchor="mm")
+        d.line((mirror(24), 201, mirror(253), 201), fill=color, width=4)
+        line(d, mirror(147), 178, v.name, 29, PAPER, 199, anchor="mm")
     d.polygon(
         [(430, 37), (383, 110), (408, 110), (354, 211), (430, 124), (407, 124), (456, 37)],
         fill="#ffdf72",
@@ -149,7 +119,7 @@ def _board(left: ProfileVisual, right: ProfileVisual) -> Image.Image:
     line(d, 398, 133, "VS", 68, "#ffdf72", 98, "script", "mm")
     for r, label in enumerate(ROWS):
         y = 239 + r * 43
-        d.rectangle((0, y - 19, 799, y + 19), fill="#242343")
+        shade.rectangle((0, y - 19, 799, y + 19), fill=(15, 33, 53, 145))
         for i, x in enumerate((64, 514)):
             d.rounded_rectangle(
                 (x, y - 10, x + 222, y + 10), 5, fill=INK, outline=SHADOW[i], width=2
@@ -160,7 +130,7 @@ def _board(left: ProfileVisual, right: ProfileVisual) -> Image.Image:
             d.rectangle((edge, y - 19, edge + 5, y + 19), fill=TEAMS[i])
         d.polygon(
             [(294, y), (310, y - 18), (490, y - 18), (506, y), (490, y + 18), (310, y + 18)],
-            fill="#38355d",
+            fill="#355370",
         )
         line(d, 400, y, label, 20, PAPER, 177, anchor="mm")
     for y in (210, 397, 431):
@@ -280,11 +250,11 @@ def _verdict(board: Image.Image, players: tuple[Entry, Entry], frame: int) -> Im
     return page
 
 
-def _victory(visual: ProfileVisual, side: int, players: tuple[Entry, Entry]) -> Image.Image:
-    page = _arena().resize((800, 656), Image.Resampling.NEAREST)
+def _victory(visual: ProfileVisual, side: int, score: int) -> Image.Image:
+    page = _arena().copy()
     d = ImageDraw.Draw(page)
     gold = "#ffdf72"
-    d.rectangle((0, 0, 799, 72), fill=INK)
+    d.polygon([(146, 14), (654, 14), (629, 61), (171, 61)], fill=INK, outline=gold, width=2)
     line(d, 400, 36, "PROFILE BATTLE    /    VICTORY", 32, gold, 730, anchor="mm")
     art = portrait(visual.avatar, visual.name, 300, INK)
     for r, c in ((165, INK), (159, gold), (154, INK)):
@@ -305,16 +275,20 @@ def _victory(visual: ProfileVisual, side: int, players: tuple[Entry, Entry]) -> 
         [(58, 445), (763, 445), (742, 535), (37, 535)], fill=INK, outline=TEAMS[side], width=5
     )
     line(d, 400, 493, visual.name, 58, PAPER, 644, anchor="mm")
-    for i, player in enumerate(players):
-        x = 200 + 400 * i
-        d.rounded_rectangle((x - 181, 554, x + 181, 637), 12, fill=INK, outline=TEAMS[i], width=3)
-        line(d, x, 596, f"{player.name}   {player.score}/100", 29, TEAMS[i], 334, anchor="mm")
+    d.rounded_rectangle((219, 554, 581, 637), 12, fill=INK, outline=gold, width=3)
+    line(d, 400, 596, f"WINNER   {score}/100", 32, gold, 334, anchor="mm")
     return page
 
 
-def render(
-    left: ProfileVisual, right: ProfileVisual, limit: int
-) -> tuple[bytes, str, tuple[Entry, Entry]]:
+@dataclass(frozen=True)
+class BattleResult:
+    players: tuple[Entry, Entry]
+    still: bytes
+    gif: bytes | None = None
+    duration_ms: int = 0
+
+
+def render(left: ProfileVisual, right: ProfileVisual, limit: int) -> BattleResult:
     players = judge(left), judge(right)
     board = _board(left, right)
     with Image.open(ATLAS) as source:
@@ -404,8 +378,18 @@ def render(
     if players[0].score != players[1].score:
         push(final, 800)
         side = int(players[1].score > players[0].score)
-        final = _victory((left, right)[side], side, players)
+        final = _victory((left, right)[side], side, players[side].score)
     push(final, 500)
+    still = BytesIO()
+    final.save(still, "PNG")
+    for size in (final.size, (600, 492), (400, 328)):
+        if still.tell() <= limit:
+            break
+        still = BytesIO()
+        reduced = final if size == final.size else final.resize(size, Image.Resampling.LANCZOS)
+        reduced.quantize(64).save(still, "PNG", optimize=True)
+    if still.tell() > limit:
+        raise ValueError("The battle card exceeds this channel's upload limit.")
     for stride in (1, 2):
         out = BytesIO()
         frames[0].save(
@@ -424,9 +408,5 @@ def render(
             optimize=False,
         )
         if out.tell() <= limit:
-            return out.getvalue(), "gif", players
-    out = BytesIO()
-    final.save(out, "PNG")
-    if out.tell() > limit:
-        raise ValueError("The battle card exceeds this channel's upload limit.")
-    return out.getvalue(), "png", players
+            return BattleResult(players, still.getvalue(), out.getvalue(), sum(delays))
+    return BattleResult(players, still.getvalue())
