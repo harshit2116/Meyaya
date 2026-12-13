@@ -91,8 +91,8 @@ _TOPIC_COMMANDS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
         ("memories", "nicknames", "nickname"),
     ),
     (
-        frozenset({"fortune", "tarot", "fate", "8ball", "iq", "smart", "dumb", "clown", "roast", "compliment", "rank", "impersonate", "reddit", "duck", "rate", "mostlikely", "samba", "solosamba", "solo", "ssm", "dance", "beatup", "fold", "whoop", "jump", "bu", "invincible"}),
-        ("samba", "beatup", "fortune", "tarot", "fate", "8ball", "roast", "compliment", "rate", "reddit", "iq"),
+        frozenset({"fortune", "tarot", "fate", "8ball", "iq", "smart", "dumb", "clown", "roast", "compliment", "rank", "impersonate", "reddit", "duck", "rate", "mostlikely", "samba", "solosamba", "solo", "ssm", "dance", "steal", "beatup", "fold", "whoop", "jump", "bu", "invincible"}),
+        ("samba", "beatup", "steal", "fortune", "tarot", "fate", "8ball", "roast", "compliment", "rate", "reddit", "iq"),
     ),
     (
         frozenset({"mod", "moderation", "lockdown", "unlock", "raid", "spam", "setup", "serversetup", "prefix", "autoresponder", "blacklist", "chatbind", "admin", "settings", "dashboard", "mention", "ping", "pinging", "without", "auto", "bind"}),

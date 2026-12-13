@@ -37,6 +37,7 @@ from bot.services.profile_scoring import CATEGORIES, category_available, profile
 from bot.services.profilecheck_render import ProfileCheckRenderer
 from bot.services.profiles import ProfileService
 from bot.utils.command_usage import UsageError
+from bot.utils.components_v2 import MeyayaView
 from bot.utils.command_context import remember_command_result, remember_output_message
 from bot.utils.image_work import animation_work, image_work
 from bot.utils.render_status import RenderStatus, ensure_text_permissions, upload_limit_for
@@ -144,7 +145,10 @@ class ProfileStudioCog(commands.Cog):
         # Discord provides no playback callback. Start timing after the upload succeeds.
         await asyncio.sleep(battle.duration_ms / 1000)
         try:
-            await message.edit(attachments=[still], allowed_mentions=mentions)
+            # The original view may have left the weak cache during playback.
+            # Replace its gallery reference together with the GIF attachment.
+            result_view = MeyayaView().present(media=[still.filename])
+            await message.edit(attachments=[still], view=result_view, allowed_mentions=mentions)
         except discord.NotFound:
             return  # Respect a deleted battle.
         except discord.HTTPException as exc:

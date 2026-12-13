@@ -50,6 +50,7 @@ from bot.utils.render_status import (
     ensure_text_permissions,
     format_missing_permissions,
     missing_text_permissions,
+    upload_limit_for,
 )
 from bot.cogs.ship import RandomShipCommand
 from bot.views.rating import RatingView
@@ -912,6 +913,35 @@ class FunCog(commands.Cog):
         member5: discord.Member | None = None,
     ) -> None:
         await self._run_samba_render(ctx, (member1, member2, member3, member4, member5))
+
+    @commands.hybrid_command(  # type: ignore[arg-type]
+        name="steal", description="Grab a member's avatar and run away in a GIF."
+    )
+    @app_commands.describe(member="Whose avatar are you stealing?")
+    @commands.guild_only()
+    @commands.cooldown(1, 10, commands.BucketType.member)
+    async def steal(self, ctx: commands.Context[Any], member: discord.Member) -> None:
+        if member.id == ctx.author.id:
+            raise UsageError("You already own that one! Mention someone else.")
+        if not await ensure_text_permissions(ctx, "post the getaway GIF", require_attach=True):
+            return
+        await ctx.defer()
+        from bot.services.steal import render_steal
+
+        caller, target = await asyncio.gather(
+            self._card_avatar(ctx.author, size=256), self._card_avatar(member, size=256)
+        )
+        gif = await animation_work(
+            render_steal, ctx.author.display_name, caller, member.display_name, target
+        )
+        if len(gif) > upload_limit_for(ctx):
+            raise commands.CommandError("The getaway GIF exceeds this channel's upload limit.")
+        remember_command_result(ctx, thief_id=ctx.author.id, target_id=member.id)
+        description = f"{ctx.author.display_name} grabs {member.display_name} and runs away."
+        await ctx.send(
+            file=discord.File(BytesIO(gif), filename="steal.gif", description=description),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _resolve_beatup_target(
         self,

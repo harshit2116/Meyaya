@@ -89,6 +89,7 @@ def build_help_embed(
             "voiceclip": "voiceclip dramatic | Hello everyone!",
             "reddit": "reddit AITA for stealing the last slice?",
             "gif": "gif happy dance",
+            "steal": "steal @Alex",
             "beatup": "beatup @Alex",
             "samba": "samba @Alex",
             "argumenttimeline": "argumenttimeline https://discord.com/channels/123/456/789",
