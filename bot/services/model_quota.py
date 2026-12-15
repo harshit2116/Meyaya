@@ -13,6 +13,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from redis.exceptions import RedisError
+from bot.logging.telemetry import event
 
 logger = logging.getLogger(__name__)
 PACIFIC = ZoneInfo('America/Los_Angeles')
@@ -111,10 +112,12 @@ class ModelQuota:
                 if self.redis is not None and time.monotonic() >= self.redis_retry_at:
                     try:
                         async with asyncio.timeout(1):
+                            started = time.monotonic()
                             code, wait_ms = await self.redis.eval(
                                 RESERVE, 3, self.prefix + ':minute', self.prefix + ':day:' + day,
                                 self.prefix + ':blocked', self.rpm, self.rpd, uuid4().hex,
                                 int(reset_seconds) + 3600)
+                        event("redis_timing", operation="model_quota", latency_ms=round((time.monotonic()-started)*1000))
                         if code == 0:
                             # Keep a conservative local mirror if Redis disappears.
                             if self.day != day:

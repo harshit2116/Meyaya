@@ -117,7 +117,13 @@ class OwnerHealth:
         guard = getattr(bot, 'ai_guard', None)
         key_pool = getattr(provider, 'key_pool', None)
         telemetry_health: Any = health
-        return {'generated_at': datetime.now(UTC).isoformat(), 'checks_at': checked_at,
+        jobs = {}
+        for label, attr in [('Settings sync', '_dashboard_settings_refresh'),
+                            ('Log retention', '_request_log_maintenance')]:
+            task = getattr(bot, attr, None)
+            jobs[label] = ('Unknown' if task is None else 'Cancelled' if task.cancelled()
+                           else 'Stopped' if task.done() else 'Running')
+        return {'jobs': jobs, 'generated_at': datetime.now(UTC).isoformat(), 'checks_at': checked_at,
                 'scope': 'process', 'started_at': datetime.fromtimestamp(health.started_at, UTC).isoformat(),
                 'uptime_seconds': round(time.time() - health.started_at),
                 'dependencies': [{'name': 'Discord', 'status': 'healthy' if ready else 'unavailable',

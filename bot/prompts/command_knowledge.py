@@ -88,7 +88,7 @@ _TOPIC_COMMANDS: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
     ),
     (
         frozenset({"memory", "memories", "remember", "forget", "nickname", "nicknames"}),
-        ("memories", "nicknames", "nickname"),
+        ("memory", "memories", "nicknames", "nickname"),
     ),
     (
         frozenset({"fortune", "tarot", "fate", "8ball", "iq", "smart", "dumb", "clown", "roast", "compliment", "rank", "impersonate", "reddit", "duck", "rate", "mostlikely", "samba", "solosamba", "solo", "ssm", "dance", "steal", "beatup", "fold", "whoop", "jump", "bu", "invincible"}),

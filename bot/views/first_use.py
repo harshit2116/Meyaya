@@ -42,6 +42,8 @@ def first_use_embed(
                 "**⚔️ Your adventure starts here**\n"
                 "Use `/awaken` to discover your fantasy character, then `/dungeon` to start exploring."
             )
+        if enabled(guild_id, "Fun and Scores"):
+            lines.append("Try `/steal` with a friend. Compare looks with `/profilebattle` or get a `/dripcheck`.")
         if enabled(guild_id, "Multiplayer Games"):
             lines.append(
                 "**🎲 Bring your friends**\n"
@@ -67,7 +69,7 @@ def first_use_embed(
         "Your companion for conversations, adventures, and a little fun with friends.",
         (
             "**What can Meyaya do?**\n"
-            "💬 **Chat with you:** mention me or reply to my messages.\n"
+            "💬 **Chat with you:** mention me or reply to my messages. Try “Hey Meyaya, give me a challenge!”\n"
             "✨ **Check your style:** review your avatar, banner, and overall profile look.\n"
             "🎮 **Play together:** discover voice chat, adventures, and multiplayer games on the next screen."
         ),

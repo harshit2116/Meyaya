@@ -41,14 +41,14 @@ from bot.services.elation import public_chat_channel
 from bot.services.ai_guard import AILimitReached
 from bot.prompts.composer import build_system_instruction
 from bot.services.chat_context import ContextOverflow, prepare_chat
-from bot.services.chat_outcome import outcome
+from bot.services.chat_outcome import accepted, delivery, delivery_scope, outcome, track_turn
 from bot.services.chat_grounding import fetch_live_chat_context
 from bot.services.chat_vision import extract_chat_images, has_viewable_images
 from bot.services.personal_memory import explicit_memories, preference_context
 from bot.services.conversation_continuity import ConversationContinuity, focus_context, other_bot_address, unsolicited_fragment
 from bot.data.private_identity import AYAYA_USER_ID, PAPA_GUILD_ID, get_private_identity
 from bot.data.interactions import INTERACTION_DEFINITIONS_BY_NAME
-from bot.models.memory import BotMemory
+from bot.models.memory import BotMemory, MemoryStatus
 from bot.models.server_lore import ServerLore
 from bot.repositories.memories import MemoryRepository
 from bot.repositories.server_lore import ServerLoreRepository
@@ -189,6 +189,7 @@ class ChatCog(commands.Cog):
         self._last_proactive_guild: dict[int, float] = {}
         self._last_proactive_channel: dict[int, float] = {}
         self._proactive_inflight: set[int] = set()
+        self._auto_members: dict[tuple[int, int], deque[float]] = {}
         self._proactive_tasks: set[asyncio.Task[Any]] = set()
         self._context_reads = OptionalContext()
         self._memory_callbacks = MemoryCallbackGate(getattr(bot, "redis", None))
@@ -671,6 +672,29 @@ class ChatCog(commands.Cog):
             except TimeoutError:
                 return
 
+    async def _deliver_chat(self, message: discord.Message, text: str, *,
+                            quiet: bool = False, automatic: bool = False) -> None:
+        """Only recover a rejected reply reference, never retry ambiguous sends."""
+        options: dict[str, Any] = {}
+        if quiet:
+            options.update(mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        try:
+            sent = await message.reply(text, **options)
+        except discord.HTTPException as exc:
+            event("chat_delivery_error", code=exc.code)
+            missing = (exc.code == 10008 or (exc.code == 50035
+                       and "message_reference" in exc.text and "unknown message" in exc.text.lower()))
+            if not missing or message.guild is None or not self.bot.chat_allowed(message.guild.id, message.channel.id):
+                raise
+            if self.bot.chat_blacklist.is_blocked(message.guild.id, message.author.id):
+                raise
+            if automatic and not self.bot.autoresponder_enabled(message.guild.id):
+                raise
+            sent = await message.channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+            accepted(sent, recovered=True)
+            return
+        accepted(sent)
+
     async def _log_chat_entries(
         self,
         message: discord.Message,
@@ -757,7 +781,7 @@ class ChatCog(commands.Cog):
                         gen_kwargs["images"] = group_images
                     reply = await self.bot.generate_chat(guild_id, prepared.instruction, prepared.prompt, **gen_kwargs)
         except (ChatLimitReached, AILimitReached) as error:
-            outcome('guard_limited')
+            outcome('quota_limited' if isinstance(error, ChatLimitReached) else 'guard_limited')
             await self._busy_notice(message, str(error))
             return
         except (SQLAlchemyError, TimeoutError):
@@ -784,7 +808,7 @@ class ChatCog(commands.Cog):
         if not text:
             return
         for chunk in self._chunk_text(text):
-            await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            await self._deliver_chat(message, chunk, quiet=True)
         self._reply_style.remember(guild_id, message.channel.id, text)
         self._record_short_reply(entries)
         self._remember_followup(message, text)
@@ -843,25 +867,31 @@ class ChatCog(commands.Cog):
     ) -> Any:
         assert message.guild is not None
         started = min(entry.received_at for entry in batch) if batch else time.monotonic()
-        from bot.services.chat_outcome import track_turn
         with model_context('chat', message.guild.id, message.channel.id, message.author.id,
                            turn_id=message.id), track_turn(message.id) as result:
             try:
-                return await work()
+                async with delivery_scope(14) as state:
+                    return await work()
             except ContextOverflow:
                 result['outcome'] = 'context_overflow'
                 await self._busy_notice(message, "I couldn't fit the conversation context. Please try your message again.")
             except discord.HTTPException:
-                result['outcome'] = 'delivery_failed'
+                if result["outcome"] != "delivered":
+                    result["outcome"] = "partial_delivery" if state.accepted else "delivery_failed"
                 raise
             except asyncio.CancelledError:
                 if result['outcome'] != 'delivered':
                     result['outcome'] = 'cancelled'
                 raise
+            except Exception:
+                if result["outcome"] == "not_delivered":
+                    result["outcome"] = "internal_error"
+                raise
             finally:
                 elapsed = round((time.monotonic() - started) * 1000)
                 from bot.logging.telemetry import event
-                event('chat_turn', turn_id=str(message.id), outcome=result['outcome'], latency_ms=elapsed)
+                event('chat_turn', turn_id=str(message.id), outcome=result['outcome'], latency_ms=elapsed,
+                      recovered=state.recovered, outgoing_id=state.message_id, batch_size=len(batch or [message]))
                 record = getattr(self.bot.request_log, 'record_outcome', None)
                 if record:
                     for source in ([entry.message for entry in batch] if batch else [message]):
@@ -904,12 +934,15 @@ class ChatCog(commands.Cog):
             llm_provider = build_llm() if callable(build_llm) else None
             build_decisions = getattr(self.bot, "build_decision_service", None)
             decisions = build_decisions() if callable(build_decisions) else None
-            return await fetch_live_chat_context(
-                llm_provider,
-                query=user_text,
-                http_session=getattr(self.bot, "http_session", None),
-                decisions=decisions,
-            )
+            try:
+                async with asyncio.timeout(5.5):
+                    return await fetch_live_chat_context(
+                        llm_provider, query=user_text,
+                        http_session=getattr(self.bot, "http_session", None), decisions=decisions,
+                    )
+            except TimeoutError:
+                event("search_deadline")
+                return None
 
         source_messages = [entry.message for entry in batch] if batch else [message]
         replied_source = getattr(reply_context, "source_message", None)
@@ -970,6 +1003,11 @@ class ChatCog(commands.Cog):
         context_lines.extend((temporal_context(message, reply_context),
                              self._reply_style.instruction(guild_id, message.channel.id)))
         context_lines.append(preference_context(memory_lines, user_text))
+        if len(user_text.split()) <= 4 and not chat_images:
+            context_lines.append(
+                "PACE RULE: For greetings, jokes or casual fragments, use a single short line. "
+                "Answer substantive questions fully and give sensitive topics room."
+            )
         context_lines.append(focus_context(history))
 
         if chat_images:
@@ -1047,6 +1085,10 @@ class ChatCog(commands.Cog):
                     else 'provider_unavailable')
             if self.bot.chat_blacklist.is_blocked(message.guild.id, message.author.id):
                 return
+            state = delivery()
+            if state and state.blocked:
+                await self._busy_notice(message, "I can't help with that request.")
+                return
             diagnostic = current_model_diagnostic()
             error_id = health.capture(ProviderUnavailable(), command='chat', guild_id=guild_id,
                                       channel_id=message.channel.id, stage='ai_generation', invocation='chat',
@@ -1083,6 +1125,7 @@ class ChatCog(commands.Cog):
 
         command_ran = await self._run_natural_command(context_message, reply.commands)
         if command_ran:
+            accepted()
             outcome('command_dispatched')
         rendered_reply = ""
         if not command_ran:
@@ -1094,9 +1137,11 @@ class ChatCog(commands.Cog):
             if not saved and reply.memories:
                 rendered_reply = "I couldn't save the new memory right now. Please try again."
             if not rendered_reply:
+                outcome("invalid_response")
                 return
             for chunk in self._chunk_text(rendered_reply):
-                await message.reply(chunk)
+                await self._deliver_chat(message, chunk)
+            outcome("delivered")
             self._reply_style.remember(guild_id, message.channel.id, rendered_reply)
             self._record_short_reply(batch or [ChatEntry(message, user_text, reply_context)])
             self._remember_followup(message, rendered_reply)
@@ -1104,7 +1149,6 @@ class ChatCog(commands.Cog):
             await self._callback_gate().delivered(memory_lines)
             # Review only the visible text actually delivered, never control tags.
             await self._log_chat_entries(message, batch, response=rendered_reply)
-            outcome('delivered')
             await self._run_self_action(message, reply.actions)
 
         if chat_memory is not None and not command_ran:
@@ -1141,6 +1185,7 @@ class ChatCog(commands.Cog):
         try:
             async with asyncio.timeout(3), self.bot.db_session() as session:
                 memory_service = MemoryService(session)
+                changes = []
                 for directive in directives:
                     if directive.action is MemoryAction.IGNORE:
                         continue
@@ -1150,7 +1195,7 @@ class ChatCog(commands.Cog):
                             "Rejected memory conflicting with verified family identity"
                         )
                         continue
-                    await memory_service.apply(
+                    change = await memory_service.apply(
                         directive,
                         guild_id=guild_id,
                         user_id=message.author.id,
@@ -1159,6 +1204,7 @@ class ChatCog(commands.Cog):
                         source_user_name=message.author.display_name,
                         conversation_summary=f'Saved {directive.category}:{directive.relation} from a member statement.',
                     )
+                    changes.append(change.outcome.value)
                 if guild_id is not None:
                     lore_repo = ServerLoreRepository(session)
                     for item in reply.lore:
@@ -1175,8 +1221,11 @@ class ChatCog(commands.Cog):
                             user_id=message.author.id,
                         )
                 await session.commit()
+            for change_name in changes:
+                event("memory_change", outcome=change_name)
             return True
         except (SQLAlchemyError, TimeoutError):
+            event("memory_change", outcome="unavailable")
             logger.warning("Memory persistence unavailable; no source text logged")
             return False
 
@@ -1269,16 +1318,20 @@ class ChatCog(commands.Cog):
         try:
             async with asyncio.timeout(3), self.bot.db_session() as session:
                 service = MemoryService(session)
+                changes = []
                 for directive in directives:
                     if not self._memory_respects_verified_identity(directive.value or '', message.author.id):
                         continue
-                    await service.apply(directive, guild_id=guild_id, user_id=message.author.id,
+                    change = await service.apply(directive, guild_id=guild_id, user_id=message.author.id,
                         channel_id=message.channel.id,
                         source_message_id=getattr(message, '_meyaya_source_message_id', message.id),
                         source_user_name=message.author.display_name)
                     captured.add((directive.category,directive.relation))
+                    changes.append(change.outcome.value)
                 await session.commit()
             from bot.logging.telemetry import event
+            for change_name in changes:
+                event("memory_change", outcome=change_name)
             event('memory_capture', outcome='saved', count=len(captured))
             return captured
         except (SQLAlchemyError, TimeoutError):
@@ -1300,6 +1353,8 @@ class ChatCog(commands.Cog):
             records = await repo.recall(guild_id, user_id, query, limit=40)
         build_embeddings = getattr(self.bot, "build_embedding_service", None)
         embeddings = build_embeddings() if callable(build_embeddings) else None
+        records = [r for r in records if getattr(r, "status", None) != MemoryStatus.CONFLICTED]
+        pinned = [r for r in records if r.relation in {"preferred_name", "chat_style", "chat_capitalization"}]
         if embeddings is not None and query and len(records) > 4:
             try:
                 records = await embeddings.rerank_memories(query, records, limit=24)
@@ -1310,13 +1365,18 @@ class ChatCog(commands.Cog):
             records = records[:24]
         lines = []
         candidate_added = False
-        for record in records:
+        pinned_ids = {r.id for r in pinned}
+        for record in (pinned + [r for r in records if r.id not in pinned_ids])[:24]:
             if not self._memory_respects_verified_identity(record.value, record.user_id):
                 continue
             if record.category != "followup":
                 lines.append(self._format_memory(record))
                 continue
-            # Lifecycle records remain visible for explicit progress/forget requests.
+            # Expired and dismissed events stay out of conversational recall.
+            from bot.services.conversation_followup import normalize_followup
+            normalized = normalize_followup(record.value)
+            if normalized is None or json.loads(normalized)["state"] == "dismissed":
+                continue
             lines.append(self._format_memory(record))
             candidate = eligible_followup(record)
             if candidate and not candidate_added and await self._followup_available(record.id):
@@ -1422,8 +1482,16 @@ class ChatCog(commands.Cog):
         if task is not None:
             self._proactive_tasks.add(task)
         try:
-            await self._run_proactive_reply(
-                message, reply_context, followup_question=followup_question, mass_ping=mass_ping)
+            turn_id = getattr(message, "id", None)
+            with track_turn(turn_id) as result:
+                started = time.monotonic()
+                async with delivery_scope(8) as state:
+                    await self._run_proactive_reply(
+                        message, reply_context, followup_question=followup_question, mass_ping=mass_ping)
+                if result["outcome"] != "not_delivered":
+                    event("auto_turn", outcome=result["outcome"], turn_id=str(turn_id),
+                          latency_ms=round((time.monotonic() - started) * 1000),
+                          recovered=state.recovered, outgoing_id=state.message_id)
         finally:
             if task is not None:
                 self._proactive_tasks.discard(task)
@@ -1510,6 +1578,13 @@ class ChatCog(commands.Cog):
         channel_id = message.channel.id
         guild_id = message.guild.id
         now = time.monotonic()
+        member_key = (guild_id, message.author.id)
+        prior = self._auto_members.get(member_key)
+        if prior and len(prior) == 3 and now - prior[0] < 1800:
+            return
+        guard = getattr(self.bot, "ai_guard", None)
+        if guard and (guard.active or guard.waiting):
+            return
         activity = self._guild_activity.get(guild_id, ())
         probability, guild_cooldown = reply_policy(len(activity))
         channel_cooldown = guild_cooldown
@@ -1532,8 +1607,12 @@ class ChatCog(commands.Cog):
         channel_key = f"meyaya:proactive:channel:{channel_id}"
         if redis is not None:
             try:
-                if not followup_question and await redis.exists(guild_key, channel_key):
-                    return
+                if not followup_question:
+                    started = time.monotonic()
+                    busy = await redis.exists(guild_key, channel_key)
+                    event("redis_timing", operation="auto_cooldown", latency_ms=round((time.monotonic()-started)*1000))
+                    if busy:
+                        return
             except Exception:
                 logger.exception("Failed to read proactive cooldown; using local fallback")
 
@@ -1557,6 +1636,12 @@ class ChatCog(commands.Cog):
             return
         if not followup_question and now - self._last_proactive_attempt.get(guild_id, float("-inf")) < 60:
             return
+        prior = self._auto_members.get(member_key)
+        if prior and len(prior) == 3 and now - prior[0] < 1800:
+            return
+        if member_key not in self._auto_members and len(self._auto_members) >= 2048:
+            self._auto_members.pop(next(iter(self._auto_members)))
+        self._auto_members.setdefault(member_key, deque(maxlen=3)).append(now)
         self._proactive_inflight.add(guild_id)
         if len(self._last_proactive_attempt) >= 1024 and guild_id not in self._last_proactive_attempt:
             self._last_proactive_attempt.pop(next(iter(self._last_proactive_attempt)))
@@ -1623,6 +1708,8 @@ class ChatCog(commands.Cog):
                     "Your delivered question (quoted data): " + json.dumps(followup_question)
                 )
             context_lines.append(preference_context(memory_lines, content))
+            context_lines.append("PACE RULE: Join with one specific observation or useful answer. "
+                                 "Skip generic praise and avoid adding a question to keep people talking.")
             context_lines.append(focus_context(history))
             prompt = self._reply_aware_prompt(
                 self._speaker_label(message.author),
@@ -1643,8 +1730,13 @@ class ChatCog(commands.Cog):
                     history=history,
                     max_output_tokens=PROACTIVE_MAX_OUTPUT_TOKENS,
                 )
-            if reply is None or self._is_no_reply(reply.text):
+            if reply is None:
+                outcome("provider_unavailable")
                 return
+            if self._is_no_reply(reply.text):
+                outcome("intentional_silence")
+                return
+            outcome("suppressed")
             # An administrator can disable replies while the model is working.
             if self.bot.chat_blacklist.is_blocked(guild_id, message.author.id):
                 return
@@ -1660,11 +1752,9 @@ class ChatCog(commands.Cog):
             rendered_reply = self._display_reply(message, reply.text, usable_emojis)
             if not rendered_reply:
                 return
-            await message.reply(
-                rendered_reply[:MAX_DISCORD_MESSAGE_LENGTH],
-                mention_author=False,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            await self._deliver_chat(message, rendered_reply[:MAX_DISCORD_MESSAGE_LENGTH],
+                                     quiet=True, automatic=True)
+            outcome("delivered")
             self._reply_style.remember(guild_id, channel_id, rendered_reply[:MAX_DISCORD_MESSAGE_LENGTH])
             self._short_replies.delivered(guild_id, channel_id, message.author.id, low_effort=low_effort)
             self._remember_followup(message, rendered_reply[:MAX_DISCORD_MESSAGE_LENGTH])
@@ -1705,9 +1795,17 @@ class ChatCog(commands.Cog):
                         await redis.set(channel_key, "1", ex=channel_cooldown)
                 except Exception:
                     logger.exception("Failed to persist proactive cooldown; local fallback remains")
-        except (ChatLimitReached, ContextOverflow):
-            pass
+        except ChatLimitReached:
+            outcome("quota_limited")
+        except ContextOverflow:
+            outcome("context_overflow")
+        except AILimitReached:
+            outcome("guard_limited")
+        except discord.HTTPException:
+            outcome("delivery_failed")
         except Exception:
+            if not (delivery() and getattr(delivery(), "accepted", False)):
+                outcome("internal_error")
             logger.exception("Proactive Meyaya reply failed")
         finally:
             self._proactive_inflight.discard(guild_id)

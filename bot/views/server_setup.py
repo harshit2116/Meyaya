@@ -212,7 +212,12 @@ class ServerSetupView(MeyayaView):
             self.stop()
             embed = self.embed()
             embed.title = "Server Setup Saved"
-            embed.description = "Your settings are now active. Use `serverdashboard` to check usage."
+            channel_id = self.choices.get("chat_channel_id")
+            where = f"in <#{channel_id}>" if channel_id else "in any channel I can read and reply in"
+            embed.description = (
+                f"Your settings are now active. Try **@Meyaya give us a challenge** {where}.\n"
+                "Use `/guide` for a quick tour or `/serverdashboard` to check usage."
+            )
             embed.remove_field(len(embed.fields) - 1)
             await interaction.edit_original_response(embed=embed, view=None)
 

@@ -12,10 +12,12 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 import discord
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from bot.models.request_log import RequestLog
+from bot.logging.telemetry import current_model_context
+from bot.services.chat_outcome import delivery
 from bot.models.voice_summary import VoiceSummary
 
 logger = logging.getLogger(__name__)
@@ -239,6 +241,8 @@ class RequestLogService:
         kind: str,
         content: str,
         message_id: int | None = None,
+        turn_id: int | None = None,
+        outgoing_id: int | None = None,
         response: str | None = None,
         outcome: str | None = None,
         latency_ms: int | float | None = None,
@@ -259,6 +263,10 @@ class RequestLogService:
                     updated_existing = False
                     if not bounded and (response is not None or outcome is not None):
                         patch_values: dict[str, Any] = {}
+                        if turn_id is not None:
+                            patch_values["turn_id"] = turn_id
+                        if outgoing_id is not None:
+                            patch_values["outgoing_id"] = outgoing_id
                         if response is not None:
                             patch_values["response"] = visible_response
                         if outcome is not None:
@@ -281,11 +289,17 @@ class RequestLogService:
                                 kind=kind,
                                 content=bounded,
                                 message_id=message_id,
+                                turn_id=turn_id,
+                                outgoing_id=outgoing_id,
                                 response=visible_response,
                                 outcome=outcome,
                                 latency_ms=latency_ms,
                             ))
                         updates: dict[str, Any] = {}
+                        if turn_id is not None and outcome is not None:
+                            updates["turn_id"] = statement.excluded.turn_id
+                        if outgoing_id is not None:
+                            updates["outgoing_id"] = statement.excluded.outgoing_id
                         if response is not None:
                             updates['response'] = statement.excluded.response
                         if outcome is not None:
@@ -330,8 +344,13 @@ class RequestLogService:
                 self._last_failure = now
             return
         # Only retain bounded scalar fields, never the entire Discord message.
+        state = delivery()
+        turn = current_model_context().get("turn_id")
+        outgoing = state.message_id if state else None
         task = asyncio.create_task(self._queued_record(
             event_id=message.id,
+            turn_id=int(turn) if turn and str(turn).isdigit() else message.id,
+            outgoing_id=outgoing if isinstance(outgoing, int) else None,
             guild_id=message.guild.id,
             channel_id=message.channel.id,
             user_id=message.author.id,
@@ -392,9 +411,10 @@ class RequestLogService:
             await asyncio.gather(*pending, return_exceptions=True)
 
     async def page(
-        self, guild_id: int, before: int | None = None, *, kind: str = "all"
+        self, guild_id: int, before: int | None = None, *, kind: str = "all",
+        query: str = "", mention: str = "",
     ) -> dict[str, Any]:
-        kinds = {"all": ("chat", "auto_chat"), "direct": ("chat",), "automatic": ("auto_chat",), "command": ("command",)}
+        kinds = {"failed": ("chat", "auto_chat"), "mention": ("chat",), "all": ("chat", "auto_chat"), "direct": ("chat",), "automatic": ("auto_chat",), "command": ("command",)}
         if kind not in kinds:
             raise ValueError("Invalid log kind")
         cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
@@ -402,6 +422,20 @@ class RequestLogService:
             RequestLog.guild_id == guild_id, RequestLog.created_at >= cutoff,
             RequestLog.kind.in_(kinds[kind]),
         )
+        if kind == "failed":
+            from bot.web.chat_report import FAILURES
+            statement = statement.where(RequestLog.outcome.in_(FAILURES))
+        if kind == "mention":
+            if not mention.isdecimal():
+                raise ValueError("Invalid mention")
+            statement = statement.where(or_(RequestLog.content.contains(f"<@{mention}>"),
+                                            RequestLog.content.contains(f"<@!{mention}>")))
+        if query:
+            statement = statement.where(or_(
+                RequestLog.content.icontains(query, autoescape=True),
+                RequestLog.response.icontains(query, autoescape=True),
+                RequestLog.user_name.icontains(query, autoescape=True),
+            ))
         if before is not None:
             statement = statement.where(RequestLog.event_id < before)
         async with self.sessions() as session:
@@ -414,6 +448,8 @@ class RequestLogService:
         for row in rows[:50]:
             item: dict[str, Any] = {
                 "id": str(row.event_id),
+                "turn_id": str(row.turn_id) if getattr(row, "turn_id", None) else None,
+                "outgoing_id": str(row.outgoing_id) if getattr(row, "outgoing_id", None) else None,
                 "user_id": str(row.user_id),
                 "user_name": row.user_name,
                 "channel_id": str(row.channel_id),

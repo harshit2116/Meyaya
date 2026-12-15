@@ -11,6 +11,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from bot.services.llm import ChatMessage
+from bot.logging.telemetry import event
 from bot.services.conversation_quality import utc_time, time_record
 
 logger = logging.getLogger(__name__)
@@ -45,12 +46,15 @@ class ChatMemoryService:
             return []
 
         try:
+            started = time.monotonic()
             raw_items = await self.redis.lrange(
                 self._key(channel_id, user_id), 0, MAX_TURNS * 2 - 1
             )
         except RedisError:
             self._warn_unavailable()
             return []
+        finally:
+            event('redis_timing', operation='history_read', latency_ms=round((time.monotonic() - started)*1000))
 
         history: list[ChatMessage] = []
         for raw in raw_items:
@@ -116,6 +120,7 @@ class ChatMemoryService:
             return
 
         try:
+            started = time.monotonic()
             async with self.redis.pipeline(transaction=False) as pipe:
                 pipe.rpush(key, *(json.dumps(entry) for entry in entries))
                 pipe.ltrim(key, -(MAX_TURNS * 2), -1)
@@ -123,3 +128,5 @@ class ChatMemoryService:
                 await pipe.execute()
         except RedisError:
             self._warn_unavailable()
+        finally:
+            event('redis_timing', operation='history_write', latency_ms=round((time.monotonic() - started)*1000))

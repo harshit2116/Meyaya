@@ -10,58 +10,85 @@
 <body>
 <div class="shell">
   <aside>
-    <a class="brand" href="/">m<span>✿</span>yaya</a>
+    <a class="brand" id="dashboard-home" href="/" aria-label="Meyaya home"><img src="/meyaya-avatar.jpg" alt="">Meyaya<span aria-hidden="true" class="brand-star">✦</span></a>
+    <button class="quiet" id="menu-toggle" aria-controls="navigation" aria-expanded="false">Menu</button>
     <nav id="navigation" hidden>
-      <div id="global-navigation">
-      <button class="nav active" data-view="overview">◈ Server overview</button>
-      <button class="nav" data-view="operations">⌁ Response activity</button>
-      <button class="nav" data-view="health">♡ Meyaya Health</button>
-      <button class="nav" data-view="memories">🧠 Memory vault</button>
-      <button class="nav" data-view="nicknames">✿ Nicknames</button>
-      <button class="nav" data-view="blacklist">Chat blacklist</button>
+      <div id="global-navigation"><p class="nav-label">Workspace</p>
+      <button class="nav active" data-view="overview"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
+      <button class="nav" data-view="analytics"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg>Analytics</button>
+      <button class="nav" data-view="operations"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Response activity</button>
+      <button class="nav" data-view="health"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21C-7 9 6-2 12 6c6-8 19 3 0 15Z"/></svg>System health</button>
+      <p class="nav-label">Members</p><button class="nav" data-view="memories"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14v17l-7-5-7 5z"/></svg>Memory vault</button>
+      <button class="nav" data-view="nicknames"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>Nicknames</button>
+      <button class="nav" data-view="blacklist"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12h8"/></svg>Chat blacklist</button>
       </div>
       <div id="server-navigation" hidden><p id="sidebar-server-name" class="sidebar-server-name"></p>
-        <button class="server-nav" data-panel="main">◈ Main page</button>
-        <button class="server-nav" data-panel="edit">⚙ Edit server</button>
-        <button class="server-nav" data-panel="chat">♡ AI chat</button>
-        <button class="server-nav" data-panel="voice">🎙 Voice summaries</button>
-        <button class="server-nav" data-panel="commands">⌘ Command history</button>
-        <button class="server-nav" data-panel="diagnostics">⌁ History &amp; diagnostics</button>
+        <button class="server-nav" data-panel="main"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3z M3 14h18v6H3z M7 7h.1M7 17h.1"/></svg>Server overview</button>
+        <p class="nav-label">Activity</p>
+        <button class="server-nav" data-panel="chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>AI chat</button>
+        <button class="server-nav" data-panel="voice"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7l5-4v18l-5-4H4z M20 8q4 4 0 8"/></svg>Voice summaries</button>
+        <button class="server-nav" data-panel="commands"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 6l6 6-6 6 M13 18h7"/></svg>Command history</button>
+        <p class="nav-label">Management</p>
+        <button class="server-nav" data-panel="edit"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Edit server</button>
+        <button class="server-nav" data-panel="diagnostics"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Diagnostics</button>
         <button id="sidebar-all-servers" class="quiet">← All servers</button>
       </div>
     </nav>
-    <div class="aside-note">OWNER CONTROL ROOM<br><span>Private tools for Meyaya's little universe.</span></div>
-    <button id="logout" class="quiet">Lock dashboard</button>
+
+    <div class="moon-garden" aria-hidden="true">
+      <svg viewBox="0 0 210 154" fill="none">
+        <path fill="currentColor" stroke="none" d="M109 26a23 23 0 1 0 29 29 26 26 0 1 1-29-29Z"/>
+        <g stroke-width=".8"><path d="M20 139Q60 65 189 101M29 142Q102 94 188 70M34 147Q96 109 156 140M-6 131Q32 73 26 40M29 101Q36 73 72 59M31 93Q44 76 43 58M30 103Q77 91 82 76"/>
+        <path d="M10 135Q126 65 222 130M165 151q-5-45 53-71M176 115q9-20 6-29"/>
+        <circle cx="74" cy="32" r="1"/><circle cx="167" cy="49" r="1.4"/><circle cx="115" cy="85" r="1"/></g>
+        <g fill="currentColor" stroke="none"><defs><path id="bloom" d="M0 0C-13-8 1-17 1-3C5-17 18-6 4-1C19 1 11 14 2 3C8 17-8 16-2 3C-15 12-17-3 0 0Z"/></defs>
+        <use href="#bloom" transform="translate(27 49) scale(.8)"/><use href="#bloom" transform="translate(46 73) scale(.55)"/>
+        <use href="#bloom" transform="translate(75 59) scale(.7)"/><use href="#bloom" transform="translate(68 89) scale(.45)"/>
+        <use href="#bloom" transform="translate(182 94) scale(.55)"/><use href="#bloom" transform="translate(196 103) scale(.8)"/>
+        <path d="M154 23l1 7 6 1-6 1-1 7-1-7-6-1 6-1zM87 67l1 5 4 1-4 1-1 5-1-5-4-1 4-1z"/></g>
+      </svg>
+    </div>
+    <button id="logout" class="quiet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 10V8a6 6 0 0 0-12 0v2 M4 10h16v11H4z M12 15v2"/></svg>Lock dashboard</button>
   </aside>
   <main>
     <header id="dashboard-header">
-      <img class="dashboard-avatar" src="/meyaya-avatar.jpg" alt="Meyaya"><div class="header-copy"><p class="eyebrow">THE MEYAYA SYSTEM</p><h1 id="page-title">A little bird's-eye view.</h1><p class="subtitle" id="page-subtitle">Your servers, activity, memories, and relationships in one place.</p></div>
+      <div class="sky" aria-hidden="true"></div>
+      <div id="server-heading" hidden></div><div class="header-copy"><p class="eyebrow" id="section-label">Owner dashboard</p><h1 id="page-title">Meyaya</h1><p class="subtitle" id="page-subtitle">Private server management and bot activity.</p></div>
       <span class="badge" id="connection">Locked</span>
+      <button id="refresh" class="quiet" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v6h-6 M20 10a8 8 0 1 0-1 7"/></svg>Refresh</button>
     </header>
     <section id="login" class="panel login">
-      <p class="eyebrow">JUST FOR YOU</p><h2>Welcome to the control room.</h2>
-      <p>Sign in with your owner access token. The dashboard uses a temporary one-hour session, kept only in this tab's memory. Locking signs that session out.</p>
-      <p>For quick access, send <code>uwu owner</code> to Meyaya. She will DM you a private, one-use login link.</p>
-      <form id="login-form"><label for="token">Owner access token</label><div class="row"><input id="token" type="password" required autocomplete="off" placeholder="Paste DASHBOARD_TOKEN"><button>Unlock</button></div></form>
+      <div class="login-art" aria-hidden="true"></div>
+      <p class="eyebrow">OWNER ACCESS</p><h2>Sign in to Meyaya</h2>
+      <p>Use your owner token to unlock this tab for one hour. Lock the dashboard to sign out early.</p>
+      <p>Or send <code>uwu owner</code> to Meyaya for a private, single-use link.</p>
+      <form id="login-form"><label for="token">Owner access token</label><div class="row"><input id="token" type="password" required autocomplete="off" placeholder="Enter your token"><button>Unlock</button></div></form>
     </section>
     <div id="workspace" hidden>
       <section id="global-stats" class="stats">
-        <article><span>Connected servers</span><strong id="total">0</strong></article>
-        <article><span>Meyaya replies today</span><strong id="chats">0</strong></article>
-        <article><span>Commands today</span><strong id="commands">0</strong></article>
-        <article><span>Daily reset</span><strong class="small">00:00 UTC</strong></article>
+        <article><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3z M3 14h18v6H3z M7 7h.1M7 17h.1"/></svg><span>Connected servers</span><strong id="total">0</strong></article>
+        <article><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Meyaya replies today</span><strong id="chats">0</strong></article>
+        <article><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 6l6 6-6 6 M13 18h7"/></svg><span>Commands today</span><strong id="commands">0</strong></article>
+        <article><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7l5-4v18l-5-4H4z M20 8q4 4 0 8"/></svg><span>Active voice sessions</span><strong id="bot-voice">Loading…</strong></article>
       </section>
       <section id="live-stats" class="stats" aria-label="Live bot metrics">
         <article><span>Bot uptime</span><strong class="small" id="bot-uptime">Loading…</strong></article>
         <article><span>AI response latency</span><strong class="small" id="bot-response-latency">Loading…</strong></article>
-        <article><span>Active voice sessions</span><strong id="bot-voice">Loading…</strong></article>
         <article><span>Failed AI requests today</span><strong id="bot-failures">Loading…</strong></article>
-      </section><p id="overview-scope" class="details"></p>
+      </section><p id="overview-scope" class="details"></p><p id="metric-scope" class="details"></p>
       <section id="view-server" class="view" hidden>
-        <div id="server-main-chrome"><button id="server-back" class="quiet" type="button">← All servers</button><div class="toolbar"><div id="server-heading" class="server-heading"></div><button id="server-refresh" class="quiet" type="button">Refresh server</button></div></div>
+        <div id="server-main-chrome">
+          <button id="server-back" class="quiet" type="button">← All servers</button>
+          <button id="copy-server-id" class="quiet" type="button">Copy server ID</button>
+          <button id="server-refresh" class="quiet" type="button">Refresh server</button>
+        </div>
         <div id="server-panel-main" class="server-panel">
-        <p id="server-state" class="result-state" role="status"></p>
-        <div class="server-layout"><section id="server-detail-content" class="panel server-detail-panel"></section><section id="server-usage" class="panel server-detail-panel"></section></div>
+          <section id="server-totals" aria-label="Server activity"></section>
+          <p id="server-state" class="result-state" role="status"></p>
+          <div class="server-layout">
+            <div id="server-detail-content"></div>
+            <div id="server-usage"></div>
+          </div>
         </div>
         <div id="server-panel-edit" class="server-panel" hidden><h2>Edit server</h2><p class="details">Manage this server's features and daily chat allowance. Changes are recorded in its settings history.</p><section id="server-controls" class="panel server-detail-panel"></section></div>
         <div id="server-panel-chat" class="server-panel" hidden></div>
@@ -80,13 +107,31 @@
         <section id="server-command-usage" class="panel operations-panel server-command-usage" aria-label="Server command usage"></section>
         </div>
       </section>
+      <section id="view-analytics" class="view" hidden>
+        <div id="report-nav" role="group" aria-label="Reports">
+          <button data-report="growth" aria-pressed="true">Growth</button>
+          <button data-report="daily">Daily report</button>
+          <button data-report="ai">AI intelligence</button>
+          <button data-report="commands">Commands</button>
+          <button data-report="scores">Server health</button>
+          <button id="analytics-refresh" class="quiet">Refresh</button>
+        </div>
+        <p id="report-state" role="status" class="details"></p>
+        <div id="report-body"></div>
+      </section>
       <section id="view-overview" class="view">
-        <div class="toolbar"><div><h2>Your little universe</h2><p>Live operations and per-server controls.</p></div><div class="row"><input id="search" aria-label="Find a server" placeholder="Find a server"><button id="refresh" class="quiet">Refresh</button></div></div>
-        <section class="panel attention-panel"><h2>Needs attention</h2><p class="details">Permissions, allowances, command failures, and voice diagnostics.</p><div id="attention-items">Checking your servers…</div></section>
-        <div class="browse-controls"><label>Sort servers<select id="server-sort"><option value="joined" selected>Recently added</option><option value="joined_oldest">Oldest added</option><option value="activity">Most active (today)</option><option value="week_activity">Most active (7 days)</option><option value="members">Most members</option><option value="name">Name (A-Z)</option><option value="name_desc">Name (Z-A)</option></select></label><label>Show<select id="server-filter"><option value="all">All servers</option><option value="active">Active today</option><option value="quota">Allowance exhausted</option><option value="unavailable">Unavailable</option></select></label></div>
+        <details class="panel attention-panel" id="attention"><summary id="attention-title">Checking server issues…</summary><div id="attention-items"></div></details>
+        <div class="directory-head"><h2>Server directory</h2>
+          <div class="mode" role="group" aria-label="Server layout">
+            <button id="cards-mode" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Cards</button><button id="list-mode" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16 M4 12h16 M4 19h16"/></svg>List</button>
+          </div>
+        </div>
+        <div class="browse-controls"><label class="find">Search servers<input type="search" id="search" aria-label="Find a server" placeholder="Search by server, owner or ID" aria-keyshortcuts="/"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><kbd aria-hidden="true">/</kbd></label><label>Sort servers<select id="server-sort"><option value="joined" selected>Recently added</option><option value="joined_oldest">Oldest added</option><option value="activity">Most active (today)</option><option value="week_activity">Most active (7 days)</option><option value="chats">Most AI chats (7 days)</option><option value="voice">Most voice sessions (7 days)</option><option value="members">Most members</option><option value="name">Name (A-Z)</option><option value="name_desc">Name (Z-A)</option></select></label><label>Show<select id="server-filter"><option value="all">All servers</option><option value="active">Active today</option><option value="quiet">No AI chats in 7 days</option><option value="voice">Voice in 7 days</option><option value="quota">Allowance exhausted</option><option value="unavailable">Unavailable</option></select></label>
+          <button id="reset-browse" type="button" class="quiet">Reset</button>
+        </div>
         <section class="server-group" aria-labelledby="current-servers-title">
-          <div class="server-group-heading"><h2 id="current-servers-title">Current servers</h2><span id="current-server-count" class="badge">0</span></div>
-          <p class="details">Servers Meyaya is currently in.</p>
+          <div class="server-group-heading"><h2 id="current-servers-title">Current servers</h2><span id="current-server-count" aria-live="polite" class="badge">0</span></div>
+
           <section id="servers" class="grid"></section><p id="empty" hidden>No current servers match these filters. Try another search or filter.</p>
         </section>
         <section class="server-group former-server-group" aria-labelledby="former-servers-title">
@@ -94,7 +139,7 @@
           <p class="details">Servers Meyaya is no longer in. Saved records remain available.</p>
           <section id="former-servers" class="grid"></section><p id="former-empty" hidden>No removed servers match these filters.</p>
         </section>
-        <section id="request-panel" class="panel request-panel" hidden aria-labelledby="request-title"><div class="row"><h2 id="request-title">AI chat</h2><select id="chat-kind" aria-label="Conversation type"><option value="all">All conversations</option><option value="direct">Direct chats</option><option value="automatic">Automatic replies</option></select></div><p>Direct conversations and delivered automatic replies. Seven-day retention.</p><div class="row"><button id="request-refresh" type="button" class="quiet">Refresh chats</button><span id="request-state" role="status"></span></div><div id="request-items"></div><button id="request-more" type="button" hidden>Load older conversations</button></section>
+        <section id="request-panel" class="panel request-panel" hidden aria-labelledby="request-title"><div class="row"><h2 id="request-title">AI chat</h2><select id="chat-kind" aria-label="Conversation type"><option value="all">All conversations</option><option value="direct">Direct chats</option><option value="automatic">Automatic replies</option><option value="mention">Direct mentions</option><option value="failed">Technical failures</option></select></div><p>Direct conversations and delivered automatic replies. Seven-day retention.</p><form id="search-chats" class="row"><input type="search" maxlength="120" id="chat-query" placeholder="Search messages, replies or display names" aria-label="Search chats"><button>Search</button></form><div class="row"><button id="request-refresh" type="button" class="quiet">Refresh chats</button><span id="request-state" role="status"></span></div><div id="request-items"></div><button id="request-more" type="button" hidden>Load older conversations</button></section>
       </section>
       <section id="view-memories" class="view" hidden>
         <div class="toolbar"><div><h2>Permanent memory vault</h2><p>Inspect active, conflicted, and superseded Memory System v2 records.</p></div><button id="memory-refresh" class="quiet">Refresh</button></div>
@@ -117,7 +162,11 @@
       </section>
       <section id="view-operations" class="view" hidden>
         <div class="toolbar"><div><h2>Response activity</h2><p>Reliability and speed records without message content.</p></div><button id="operations-refresh" class="quiet">Refresh</button></div>
-        <div class="filterbar operations-filter"><select id="operations-guild" aria-label="Filter response activity by server"></select></div>
+        <div class="filterbar operations-filter"><select id="operations-guild" aria-label="Filter response activity by server"></select>
+          <select id="chat-period" aria-label="Chat report period"><option value="1">Today (UTC)</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select>
+        </div>
+        <section id="chat-report" aria-label="Chat delivery report" aria-live="polite"></section>
+        <h2>Live model attempts</h2>
         <p id="operations-state" class="result-state" role="status"></p>
         <p id="safety-state" class="result-state" role="status"></p>
         <section id="operations-summary" class="stats operations-summary"></section>

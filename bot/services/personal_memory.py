@@ -59,6 +59,18 @@ def explicit_memories(text: str | None) -> list[MemoryDirective]:
     match = re.search(r"\bi(?:.d| would) say (?:more )?team (cereal|oatmeal|pancakes)\b",clean,re.IGNORECASE)
     if match:
         add('preference','breakfast_preference','Prefers ' + match[1].casefold())
+    activity = r"(guitar|piano|chess|football|basketball|drawing|painting|coding|programming|reading|gardening|photography|swimming|baking|japanese|spanish|python)"
+    learning = re.fullmatch(r"(?:i['’]m|i am|i started|i just started) (?:currently )?learning (?:the )?" + activity + r"[.!]*", clean, re.I)
+    if learning:
+        skill = learning[1].casefold()
+        add("goal", "learning_" + skill, "Learning " + skill, True)
+    stopped = re.fullmatch(r"i (?:no longer play|don['’]t play) (?:the )?" + activity + r"(?: any ?more)?[.!]*", clean, re.I)
+    if stopped:
+        skill = stopped[1].casefold()
+        add("hobby", "interest_" + skill, "No longer plays " + skill, True)
+    match = re.fullmatch(r"(?:my name is|i go by) ([^\W\d_]{2,24})[.!]*", clean, re.I)
+    if match and match[1].casefold() not in {"creator", "owner", "papa", "mama", "admin", "father", "mother"}:
+        add("identity", "preferred_name", match[1], True)
     return list(found.values())[:3]
 
 

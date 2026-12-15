@@ -11,7 +11,6 @@ from bot.prompts.composer import build_system_instruction
 
 _OPTIONAL_PREFIXES = (
     'Usable custom',
-    'RECENT DELIVERED',
     'AVAILABLE RECALL',
     'Shared lore',
     'Recent profile',
@@ -42,6 +41,10 @@ _MANDATORY_CORE_PREFIXES = (
     'Verified mentioned-member',
     'ATTACHED IMAGES',
     'Follow-up relevance gate',
+    'This is an automatic conversation opportunity',
+    'MEMBER PRESENTATION PREFERENCES',
+    'PACE RULE',
+    'RECENT DELIVERED',
 )
 _COMMAND_CATALOG_LINE = re.compile(
     r'^(?:[^\s]{1,12}\s+[a-z][\w-]*|[!?./$%&~][a-z][\w-]*)[^:\n]{0,40}:\s'
@@ -114,9 +117,41 @@ def prepare_chat(
             lore_lines=lore,
         )
 
+    from bot.services.chat_outcome import delivery
+    state = delivery()
+    if state is not None and profile in {"chat", "proactive", "group"}:
+        # Construct a small visible-only fallback from trusted sections. Never split
+        # a rendered instruction on a marker that member text might contain.
+        from bot.prompts.composer import rescue_instruction
+        mandatory = [line for line in core if line.startswith(_MANDATORY_CORE_PREFIXES)]
+        rescue = rescue_instruction(profile, guild_id, mandatory, memories[:3])
+        for fact in high_optional:
+            if len(rescue) + len(prompt) + len(fact) + 1 <= min(limit, 9000):
+                rescue += "\n" + fact
+        room = min(limit, 9000) - len(rescue) - len(prompt)
+        recent: list[Any] = []
+        for turn in reversed(history):
+            room -= len(turn.get("content", ""))
+            if room < 0:
+                break
+            recent.insert(0, turn)
+        while recent and recent[0].get("role") != "user":
+            recent.pop(0)
+        if len(rescue) + len(prompt) <= limit:
+            state.fallback = (rescue, prompt, recent)
+        # Keep the complete policy and current turn even on very small requests.
+        target = 14500 if profile == "proactive" else (
+            18000 if len(prompt) < 500 and not high_optional else 24000
+        )
+        floor = len(build_system_instruction(profile=profile, guild_id=guild_id,
+                    context_lines=mandatory)) + len(prompt) + 1200
+        if not high_optional:
+            limit = min(limit, max(target, floor))
     instruction = compose()
     # Reserve meaningful room for conversation history and the current turn before optional recall.
     reserve = min(8000, max(0, limit // 4))
+    if state and profile in {'chat', 'proactive'}:
+        reserve = min(reserve, 2000)
     while len(instruction) + len(prompt) > limit - reserve and (lore or optional or len(memories) > 4):
         if lore:
             lore.pop()

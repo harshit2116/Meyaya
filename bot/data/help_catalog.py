@@ -113,7 +113,7 @@ COMMAND_ORDER: dict[str, tuple[str, ...]] = {
     "Single Player Games": ("escape", "detective", "personalitytest"),
     "Multiplayer Games": ("elation", "showdown", "survive", "excuse", "endgame"),
     "Meyaya Court": ("court", "setcourt", "removecourt"),
-    "Memory": ("memories", "nicknames"),
+    "Memory": ("memories", "memory", "nicknames"),
     "Fact Checking": ("checkclaim",),
     "Voice Chat": ("join", "listen", "voice", "voiceset", "leave", "voiceclip"),
     "Server Admin": (
@@ -227,6 +227,7 @@ COMMANDS: tuple[HelpCommand, ...] = (
     HelpCommand("setcourt", "setcourt", "Set this channel as the court channel.", "Meyaya Court"),
     HelpCommand("removecourt", "removecourt", "Remove the server's court channel.", "Meyaya Court"),
     HelpCommand("checkclaim", "checkclaim [message]", "Fact-check a message against reliable sources.", "Fact Checking"),
+    HelpCommand("memory", "memory [review|forget|keep|accept] [number]", "Review your memories, remove one or resolve conflicting facts.", "Memory"),
     HelpCommand("memories", "memories [member]", "Privately view what Meyaya remembers about a member.", "Memory"),
     HelpCommand("nicknames", "nicknames [member]", "See nicknames Meyaya gave in this server.", "Memory"),
     HelpCommand("join", "join", "Join your voice channel for live chat.", "Voice Chat"),

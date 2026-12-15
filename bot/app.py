@@ -599,6 +599,11 @@ class MeyayaBot(commands.Bot):
             charged = (
                 result is not None and bool(result.text.strip()) and not is_silence(result.text)
             )
+            if charged and day is not None:
+                from bot.services.chat_outcome import delivery
+                state = delivery()
+                if state is not None:
+                    state.pending = (self.usage, guild_id, day)
             return result
         finally:
             if day is not None and not charged:

@@ -157,11 +157,21 @@ class LLMProvider(ABC):
             user_message,
             **kwargs,
         )
+        from bot.services.chat_outcome import delivery, outcome
         if not raw_text:
+            if raw_text is not None:
+                outcome("empty_response")
             return None
         visible_text, memories, lore, actions, commands, relationship_signal = (
             self._split_directives(raw_text)
         )
+        state = delivery()
+        if state and state.visible_only:
+            state.visible_only = False
+            if not visible_text:
+                outcome("directive_only" if raw_text.strip() else "empty_response")
+                return None
+            return LLMReply(self._limit_words(visible_text, MAX_REPLY_WORDS), [], [], [], [])
         if not visible_text and memories:
             fallback_replies = {
                 MemoryAction.ADD: "Got it, I'll remember that.",
@@ -173,6 +183,7 @@ class LLMProvider(ABC):
             visible_text = fallback_replies[memories[0].action]
         visible_text = self._limit_words(visible_text, MAX_REPLY_WORDS)
         if not visible_text:
+            outcome("directive_only" if (commands or lore or actions or relationship_signal) else "invalid_response")
             return None
         return LLMReply(
             text=visible_text,

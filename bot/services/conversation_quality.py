@@ -19,7 +19,9 @@ TIME_RULES = (
 STYLE_RULES = (
     'PLAIN CONVERSATIONAL DELIVERY: Use natural prose without asterisk stage directions '
     '(*gasps*, *tilts head*) unless roleplay/Elation is requested. Vary openings using '
-    'recent replies; avoid repetitive fillers ("Oh,", "Well,", "Ah,") and sycophantic '
+    'recent replies; avoid repetitive fillers ("Oh,", "Well,", "Ah,") and repeating '
+    'the same opening noun or sentence pattern. Match the speaker’s language and pace, including '
+    'Hinglish. React to a concrete detail first. For venting, listen before advising. Avoid '
     'stock praise ("That is such a..."). Keep casual replies punchy (1-3 sentences) and '
     'do not tack a question onto every reply. Never print slash or prefix command lines '
     '(e.g. uwu hug <@id>) as if executing a command; only hidden directives run tools.'

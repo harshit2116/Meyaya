@@ -9,6 +9,7 @@ import time
 from typing import Any, cast
 
 from bot.logging.telemetry import current_model_context, event, record_route_deadline
+from bot.services.chat_outcome import delivery, outcome
 from bot.services.llm import (
     ChatMessage,
     GroundedReply,
@@ -187,6 +188,13 @@ class ModelRouter(LLMProvider):
         response_mime_type: str | None = None,
         images: Sequence[ImageAttachment] | None = None,
     ) -> str | None:
+        state = delivery()
+        if state is not None:
+            remaining = state.deadline - time.monotonic()
+            if remaining <= 0:
+                record_route_deadline()
+                return None
+            timeout_seconds = min(timeout_seconds or 20, remaining)
         # One wall-clock budget for primary attempts, backoff and model fallback.
         try:
             async with asyncio.timeout(timeout_seconds if timeout_seconds is not None else 20):
@@ -236,9 +244,30 @@ class ModelRouter(LLMProvider):
         if self.ultimate_fallbacks:
             raw_candidates.extend(self.ultimate_fallbacks)
         candidates = self._dedupe_candidates(raw_candidates)
+        state = delivery() if feature in {'chat', 'proactive'} else None
+        if state is not None and feature in {"chat", "proactive"}:
+            now = time.monotonic()
+            candidates = [c for c in candidates
+                          if getattr(getattr(c, "availability", None), "retry_at", 0) <= now
+                          and (not images or getattr(c, "_supports_images", False))]
+            if feature == "proactive":
+                # Prefer a different provider on overload when a compact rescue is available.
+                alternate = next((c for c in candidates if self._provider_identity(c) in ultimate_ids), None)
+                if alternate and state.fallback and candidates[0] is not alternate:
+                    candidates = [candidates[0], alternate]
+                else:
+                    candidates = candidates[:2]
+            else:
+                primary = [c for c in candidates if self._provider_identity(c) not in ultimate_ids]
+                rescue = [c for c in candidates if self._provider_identity(c) in ultimate_ids]
+                candidates = primary[:3] + rescue[:2]
+            if not candidates:
+                event("routes_cooling_down")
+                return None
 
         budget = timeout_seconds if timeout_seconds is not None else 20.0
-        reserve_for_ultimate = 4.5 if self.ultimate_fallbacks and budget >= 14.0 else 0.0
+        reserve_for_ultimate = (min(4.5, budget * 0.30) if state and budget >= 6
+                                else 4.5 if self.ultimate_fallbacks and budget >= 14.0 else 0.0)
         started = asyncio.get_running_loop().time()
         last_result: str | None = None
         for index, candidate in enumerate(candidates):
@@ -274,6 +303,11 @@ class ModelRouter(LLMProvider):
                 candidate_budget = min(usable, max(6.0, usable * 0.60) if has_ultimate_ahead else max(12.0, usable * 0.65))
             else:
                 candidate_budget = usable / max(1, len(candidates) - index)
+            if state is not None and feature == "chat" and not is_ultimate:
+                candidate_budget = min(usable, 5.0 if index == 0 else 3.0)
+            if state is not None and feature == "proactive" and getattr(self.guard, "waiting", 0):
+                outcome("guard_limited")
+                return None
             if index > 0:
                 event(
                     "llm_route_fallback",
@@ -286,11 +320,17 @@ class ModelRouter(LLMProvider):
                 )
             try:
                 async with asyncio.timeout(candidate_budget):
+                    instruction, prompt, turns = system_instruction, user_message, history
+                    if state and is_ultimate and state.fallback:
+                        instruction, prompt, turns = state.fallback
+                        if len(instruction) + len(prompt) > 10000:
+                            event("fallback_oversize")
+                            continue
                     result = await self._safe_text(
                         candidate,
-                        system_instruction,
-                        user_message,
-                        history,
+                        instruction,
+                        prompt,
+                        turns,
                         max_output_tokens=max_output_tokens,
                         timeout_seconds=candidate_budget,
                         response_mime_type=response_mime_type,
@@ -307,7 +347,11 @@ class ModelRouter(LLMProvider):
                 if index == 0:
                     event("llm_primary_deadline", model=getattr(candidate, "model", None))
                 result = None
+            if state is not None and state.blocked:
+                return None
             if result is not None and result.strip():
+                if state:
+                    state.visible_only = bool(is_ultimate and state.fallback)
                 return result
             last_result = result
         return last_result
@@ -344,6 +388,8 @@ class ModelRouter(LLMProvider):
         if fallback is not self.providers[ModelTier.BALANCED]:
             raw_candidates.append(self.providers[ModelTier.BALANCED])
         candidates = self._dedupe_candidates(raw_candidates)
+        if delivery() is not None:
+            candidates = candidates[:2]
         started = asyncio.get_running_loop().time()
         saw_rate_limit = False
         rate_limit_models = 0

@@ -12,6 +12,9 @@ from sqlalchemy import select
 
 from bot.app import MeyayaBot
 from bot.models.memory import MemoryStatus
+from bot.services.memory import MemoryService, MemoryOutcome
+from bot.logging.telemetry import event
+from typing import Literal
 from bot.models.meyaya_state import MeyayaUserState
 from bot.repositories.memories import MemoryRepository
 from bot.utils.embeds import meyaya_embed
@@ -90,7 +93,45 @@ class MemoryCog(commands.Cog):
             tone="soft",
             icon="🧠",
         )
+        if target.id == ctx.author.id:
+            embed.set_footer(text="/memory forget deletes a fact. For conflicts, keep retains the original and accept uses the update.")
         await self._send_memory_list(ctx, embed)
+
+    @commands.hybrid_command(  # type: ignore[arg-type]
+        name="memory", description="Review, correct or delete your own saved facts in this server."
+    )
+    @commands.guild_only()
+    @app_commands.describe(action="Review, forget, or resolve a conflict", number="Number from /memories")
+    async def memory(self, ctx: commands.Context[Any],
+                     action: Literal["review", "forget", "keep", "accept"] = "review",
+                     number: str | None = None) -> None:
+        if action == "review":
+            await self.memories(ctx)
+            return
+        raw = (number or "").removeprefix("#")
+        if not (raw.isascii() and raw.isdecimal() and len(raw) <= 19 and 0 < int(raw) < 2**63):
+            await self._send(ctx, "Choose a memory number from `/memories`.")
+            return
+        if ctx.guild is None:
+            raise commands.NoPrivateMessage()
+        if ctx.interaction:
+            await ctx.defer(ephemeral=True)
+        async with self.bot.db_session() as session:
+            if action == "forget":
+                ok = await MemoryRepository(session).forget_id(ctx.guild.id, ctx.author.id, int(raw))
+                result = "forgotten"
+            else:
+                change = await MemoryService(session).resolve(
+                    guild_id=ctx.guild.id, user_id=ctx.author.id, memory_id=int(raw),
+                    use_new_value=action == "accept",
+                )
+                ok = change.outcome != MemoryOutcome.NOT_FOUND
+                result = change.outcome.value
+            await session.commit()
+        if ok:
+            event("memory_change", guild_id=ctx.guild.id, outcome=result)
+        await self._send(ctx, ("Memory deleted." if action == "forget" else "Memory conflict resolved.")
+                         if ok else "No matching memory for that action. Check `/memories`.")
 
     @commands.hybrid_command(  # type: ignore[arg-type]
         name="nicknames",

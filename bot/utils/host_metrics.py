@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 import sys
+import shutil
 from time import monotonic
 import time
 from bot.logging.health import health
@@ -38,6 +39,7 @@ def cpu_counters() -> tuple[int, float] | None:
 
 class HostMetrics:
     def __init__(self) -> None:
+        self.cpu_sample: tuple[float, float] | None = None
         self.previous: tuple[float, tuple[int, float]] | None = None
 
     def record(self, wake_lag: float) -> None:
@@ -56,13 +58,23 @@ class HostMetrics:
         except (OSError, ValueError):
             pass
         now = monotonic()
+        previous_time, previous_cpu = self.cpu_sample or (now, 0.0)
+        self.cpu_sample = now, time.process_time()
+        cpu = round((self.cpu_sample[1] - previous_cpu) * 100 / (now - previous_time), 1) if now > previous_time else None
+        try:
+            disk = shutil.disk_usage(".")
+            free = round(disk.free / 1024**3, 1)
+            used = round(disk.used * 100 / disk.total, 1)
+        except OSError:
+            free = used = None
         throttle_percent = None
         if current is not None and self.previous is not None:
             when, previous = self.previous
             interval = now - when
             if interval > 0:
                 throttle_percent = round(max(0, current[1] - previous[1]) / (interval * 1000) * 100, 2)
-        health.host = {'observed_at': time.time(), 'rss_mb': round(rss, 1) if rss is not None else None,
+        health.host = {'cpu_percent': cpu, 'disk_free_gb': free, 'disk_percent': used,
+                       'observed_at': time.time(), 'rss_mb': round(rss, 1) if rss is not None else None,
                        'memory_limit_mb': memory_limit_mb(), 'wake_lag_ms': round(wake_lag * 1000, 1),
                        'throttle_percent': throttle_percent}
         if current is not None and self.previous is not None:

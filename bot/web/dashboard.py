@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 import time
+from typing import Any
 from urllib.parse import urlsplit
 from pathlib import Path
 from aiohttp import web
@@ -90,6 +91,10 @@ class Dashboard:
         self.bot = bot
         self._data_cache = AsyncTTLCache()
         self.owner_health = OwnerHealth(bot)
+        self._report_lock = asyncio.Lock()
+        self._daily_task: asyncio.Task[None] | None = None
+        self._daily_snapshot: dict[str, Any] = {}
+        self._hosted = not local_no_auth
         self._error_search_lock = asyncio.Lock()
         self._error_search_cache = {}
         if local_no_auth and (bot.settings.dashboard_host != "127.0.0.1" or bot.settings.dashboard_public_url):
@@ -174,6 +179,7 @@ class Dashboard:
         self.app.router.add_get("/dashboard.js", self.script)
         self.app.router.add_get("/dashboard.css", self.style)
         self.app.router.add_get('/meyaya-avatar.jpg', self.avatar)
+        self.app.router.add_get('/meyaya-banner.webp', self.banner)
         self.app.router.add_get("/api/servers", self.servers)
         self.app.router.add_get('/api/overview', self.overview)
         self.app.router.add_get('/api/servers/{guild_id}/insights', self.server_insights)
@@ -186,6 +192,7 @@ class Dashboard:
         self.app.router.add_get("/api/memories", self.memories)
         self.app.router.add_get("/api/nicknames", self.nicknames)
         self.app.router.add_get("/api/operations", self.operations)
+        self.app.router.add_get("/api/analytics", self.analytics)
         self.app.router.add_get("/api/health", self.health)
         self.app.router.add_get("/api/errors", self.errors)
         self.app.router.add_get("/api/safety", self.safety)
@@ -310,6 +317,12 @@ class Dashboard:
         return web.FileResponse(
             Path(__file__).with_name("index.html"),
             headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    async def banner(self, request: web.Request) -> web.FileResponse:
+        return web.FileResponse(
+            Path(__file__).parents[1] / "assets/listing/web/meyaya-banner.webp",
+            headers={"Content-Type": "image/webp"},
         )
 
     async def avatar(self, request):
@@ -442,9 +455,23 @@ class Dashboard:
         if not await self._known_server(guild_id):
             raise web.HTTPNotFound(text="Server not found")
         kind = request.query.get('kind', 'all')
-        if kind not in {'all', 'direct', 'automatic'}:
+        if kind not in {'all', 'direct', 'automatic', 'failed', 'mention'}:
             raise web.HTTPBadRequest(text='Invalid conversation filter')
-        data = await self.bot.request_log.page(guild_id, before, kind=kind)
+        query = request.query.get("q", "").strip()
+        if len(query) > 120:
+            raise web.HTTPBadRequest(text="Search is limited to 120 characters")
+        filters = {"query": query} if query else {}
+        if kind == "mention":
+            bot_id = getattr(getattr(self.bot, "user", None), "id", None)
+            if not bot_id:
+                raise web.HTTPBadRequest(text="Mention filtering requires the hosted bot.")
+            filters["mention"] = str(bot_id)
+        data = await self.bot.request_log.page(guild_id, before, kind=kind, **filters)
+        guild = self.bot.get_guild(guild_id)
+        for item in data["items"]:
+            channel = getattr(guild, "get_channel_or_thread", lambda _: None)(int(item.get("channel_id") or 0))
+            if channel:
+                item["channel_name"] = channel.name
         await self._add_member_identities(data['items'], guild_id=guild_id)
         return web.json_response(data)
 
@@ -567,7 +594,7 @@ class Dashboard:
             self._member_previews[guild.id] = (now + 300, result)
             return result
 
-    async def operations(self, request):
+    async def operations(self, request: web.Request) -> web.Response:
         raw_guild_id = request.query.get("guild_id", "").strip()
         try:
             guild_id = int(raw_guild_id) if raw_guild_id else None
@@ -578,7 +605,60 @@ class Dashboard:
                 raise web.HTTPBadRequest(text="Invalid server filter")
             if self.bot.get_guild(guild_id) is None:
                 raise web.HTTPNotFound(text="Server not found")
-        return web.json_response(operational_telemetry.snapshot(guild_id))
+        snapshot = operational_telemetry.snapshot(guild_id)
+        window = request.query.get("days")
+        if window is not None:
+            if window not in {"1", "7", "30"}:
+                raise web.HTTPBadRequest(text="Choose today, seven or thirty days.")
+            from bot.web.chat_report import chat_report
+
+            async def read_report() -> dict[str, Any]:
+                async with self._report_lock:
+                    return await asyncio.to_thread(chat_report, int(window), guild_id)
+
+            snapshot["chat_report"] = await self._data_cache.get(
+                f"chat:{guild_id}:{window}", read_report, 30
+            )
+        return web.json_response(snapshot)
+
+    async def _analytics_data(self) -> dict[str, Any]:
+        from bot.web.analytics import analytics, telemetry
+
+        async def build() -> dict[str, Any]:
+            now = datetime.now(UTC)
+            runtime: dict[str, Any] = {}
+            if self._hosted:
+                async with self._report_lock:
+                    runtime = await asyncio.to_thread(telemetry, now)
+            return await analytics(self.bot, runtime, now)
+
+        return await self._data_cache.get(("analytics", datetime.now(UTC).date()), build, 90)
+
+    async def _daily_reports(self) -> None:
+        while True:
+            now = datetime.now(UTC)
+            next_run = now.replace(hour=0, minute=5, second=0, microsecond=0)
+            if next_run <= now:
+                next_run += timedelta(days=1)
+            await asyncio.sleep((next_run - now).total_seconds())
+            try:
+                data = await self._analytics_data()
+                self._daily_snapshot = {
+                    "date": data["daily"][-2]["date"], "generated": data["generated"],
+                    "first": data["runtime"].get("first"),
+                    "totals": {k: v for k, v in data["runtime"].get("totals", {}).items()
+                               if k.startswith("yesterday_")},
+                    "day": data["daily"][-2],
+                }
+            except Exception:
+                logger.warning("Daily dashboard report unavailable. On-demand reports remain enabled.")
+
+    async def analytics(self, request: web.Request) -> web.Response:
+        data = await self._analytics_data()
+        snapshot = self._daily_snapshot
+        if snapshot.get("date") == data["daily"][-2]["date"]:
+            data = dict(data, snapshot=snapshot)
+        return web.json_response(data)
 
     async def health(self, request):
         return web.json_response(await self.owner_health.snapshot())
@@ -647,7 +727,8 @@ class Dashboard:
             entry = self._member_names.get(user_id)
             if entry and entry[0] > time.monotonic():
                 user = entry[1]
-        return {'user_name': fallback or getattr(user, 'display_name', None) or f'User {user_id}',
+        avatar = getattr(user, 'display_avatar', None)
+        return {**({'avatar_url': str(avatar)} if avatar else {}), 'user_name': fallback or getattr(user, 'display_name', None) or f'User {user_id}',
                 'user_username': getattr(user, 'name', None)}
 
     async def _add_member_identities(self, items, *, guild_id=None):
@@ -934,6 +1015,8 @@ class Dashboard:
         except BaseException:
             await self.runner.cleanup()
             raise
+        if self._hosted:
+            self._daily_task = asyncio.create_task(self._daily_reports(), name="dashboard-daily-report")
         logger.info(
             "Owner dashboard listening on %s:%s",
             self.bot.settings.dashboard_host,
@@ -941,6 +1024,10 @@ class Dashboard:
         )
 
     async def close(self):
+        if self._daily_task is not None:
+            self._daily_task.cancel()
+            await asyncio.gather(self._daily_task, return_exceptions=True)
+            self._daily_task = None
         self.security.sessions.clear()
         self._login_links.clear()
         if self.runner:

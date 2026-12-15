@@ -275,7 +275,8 @@ class GeminiService(LLMProvider):
             else self.default_timeout
         )
         data: dict[str, Any] | None = None
-        for attempt in range(1, MAX_REQUEST_ATTEMPTS + 1):
+        attempts = 1 if current_model_context().get("feature") == "proactive" else MAX_REQUEST_ATTEMPTS
+        for attempt in range(1, attempts + 1):
             if not await self._attempt_slot():
                 return None
             try:
@@ -300,7 +301,10 @@ class GeminiService(LLMProvider):
                         await self._rate_backoff(details)
                         logger.warning("Gemini rate limit hit.")
                         return None
-                    if response.status in RETRYABLE_STATUS_CODES and attempt < MAX_REQUEST_ATTEMPTS:
+                    if response.status == 503 and current_model_context().get("feature") in {"chat", "proactive"}:
+                        self._transient_failure()
+                        return None
+                    if response.status in RETRYABLE_STATUS_CODES and attempt < attempts:
                         # Low-RPM models (<= 10 RPM) enforce >= 6s spacing between calls;
                         # retrying on the same key would immediately hit model_pacing_busy
                         # instead of failing over cleanly to the next key or model.
@@ -338,7 +342,7 @@ class GeminiService(LLMProvider):
                     # another full timeout on the same unavailable endpoint.
                     self._transient_failure()
                     return None
-                if attempt < MAX_REQUEST_ATTEMPTS:
+                if attempt < attempts:
                     logger.warning(
                         "Gemini request errored; retrying attempt=%s error=%s",
                         attempt + 1,
@@ -358,6 +362,18 @@ class GeminiService(LLMProvider):
         model_version = data.get("modelVersion") if isinstance(data, dict) else None
         logger.debug("Gemini responseId=%s modelVersion=%s", resp_id, model_version)
         if not raw_text:
+            from bot.services.chat_outcome import delivery, outcome
+            state = delivery()
+            if state is not None:
+                flags = data.get("promptFeedback") or {}
+                if flags.get("blockReason") or any(
+                    c.get("finishReason") in {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}
+                    for c in data.get("candidates") or [] if isinstance(c, dict)
+                ):
+                    state.blocked = True
+                    outcome("safety_refusal")
+                else:
+                    outcome("empty_response")
             return None
 
         return raw_text

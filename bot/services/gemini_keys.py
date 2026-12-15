@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import time
 from typing import Any, cast
 
-from bot.logging.telemetry import event
+from bot.logging.telemetry import current_model_context, event
 from bot.services.llm import ChatMessage, GroundedReply, GroundingError, ImageAttachment, LLMProvider
 
 
@@ -119,7 +119,9 @@ class GeminiPooledService(LLMProvider):
         deadline = time.monotonic() + budget
         tried: set[int] = set()
         last_error: GroundingError | None = None
-        while len(tried) < len(self.services):
+        feature = current_model_context().get("feature")
+        attempts = 1 if feature == "proactive" else 2 if feature == "chat" else len(self.services)
+        while len(tried) < min(attempts, len(self.services)):
             eligible = self._eligible(tried)
             index = self.key_pool.acquire(eligible)
             if index is None:
@@ -130,7 +132,7 @@ class GeminiPooledService(LLMProvider):
             # Give the first healthy key most of the budget so slower reasoning
             # or grounded requests are not starved down to half the timeout,
             # while still reserving a failover slice if a socket hangs.
-            slice_seconds = remaining * 0.72 if len(eligible) > 1 else remaining
+            slice_seconds = remaining * 0.72 if len(eligible) > 1 and len(tried) < attempts else remaining
             if slice_seconds <= 0:
                 self.key_pool.release(index)
                 break
@@ -156,6 +158,10 @@ class GeminiPooledService(LLMProvider):
             kind, detail = failure
             if kind == 'http':
                 status, category = detail
+                if status == 503 and feature in {"chat", "proactive"}:
+                    for sibling in self.services:
+                        sibling.availability.retry_at = max(sibling.availability.retry_at, time.monotonic() + 15)
+                    break
                 if status in {401, 403} or (status == 400 and category == 'api_key'):
                     self.key_pool.block(index)
                 elif status not in {429, 500, 502, 503, 504}:

@@ -51,8 +51,9 @@ class AIGuard:
             for user, stamp in self.users.items()
             if now - stamp < self.settings.ai_user_cooldown_seconds
         }
-        skip_cooldown = _skip_user_cooldown.get()
-        if user_id and not skip_cooldown and (user_id in self.users or user_id in self.inflight_users):
+        proactive = current_model_context().get("feature") == "proactive"
+        skip_cooldown = _skip_user_cooldown.get() or proactive
+        if user_id and not _skip_user_cooldown.get() and (user_id in self.users or user_id in self.inflight_users):
             raise AILimitReached("Please wait a few seconds before another AI request.")
         optional = current_model_context().get('feature') in {'proactive', 'monitor', 'moderation'}
         if user_id and not skip_cooldown:
@@ -61,7 +62,7 @@ class AIGuard:
         succeeded = False
         try:
             async with self.condition:
-                if optional and self.waiting:
+                if optional and (self.waiting or (proactive and self.active)):
                     raise AILimitReached("Explicit replies are waiting.")
                 if self.active >= self.settings.ai_max_concurrent:
                     capacity = getattr(self.settings, 'ai_queue_size', 0)
@@ -139,7 +140,7 @@ def guarded[F: Callable[..., Any]](method: F) -> F:
             event("ai_safety_block", reason=str(error))
             if method.__name__ == "grounded_generate":
                 raise GroundingError(str(error)) from None
-            if current_model_context().get('feature') == 'chat':
+            if current_model_context().get('feature') in {'chat', 'proactive'}:
                 raise
             return None
 
