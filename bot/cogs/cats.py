@@ -6,6 +6,7 @@ import asyncio
 import logging
 import secrets
 import time
+from io import BytesIO
 from pathlib import Path
 from contextlib import ExitStack, closing, suppress
 from typing import Any, Literal, NamedTuple
@@ -26,6 +27,7 @@ from bot.services.mooncats import (
     ODDS,
     PHOTOS,
     PROFILES,
+    framed_photo,
     photo,
     visitor,
 )
@@ -42,7 +44,7 @@ class Slot(NamedTuple):
     cat: str | None = None
 
 
-# The banner and portrait are separate galleries so Discord keeps GIFs animated.
+# Separate galleries remain available for external links and upload fallbacks.
 # Each tier has a distinct reading order, accent and catch mark.
 STYLES = {
     "Neighbour": ("♡", "banner name photo detail"),
@@ -62,7 +64,7 @@ def banner_path(tier: str) -> Path:
     return PHOTOS / ("tier-" + tier.lower().replace(" ", "-") + ".png")
 
 
-def arrival(cat: str, media: str) -> discord.ui.LayoutView:
+def arrival(cat: str, media: str, *, combined: bool = False) -> discord.ui.LayoutView:
     tier = CATS[cat]
     mark, layout = STYLES[tier]
     guest = GUESTS.get(cat, {})
@@ -78,6 +80,8 @@ def arrival(cat: str, media: str) -> discord.ui.LayoutView:
             f"\n-# [{guest['author']}]({guest['source']}) · [{guest['license']}]({guest['url']})"
         )
     card: discord.ui.Container[Any] = discord.ui.Container(accent_colour=COLOURS[tier])
+    if combined:
+        layout = "photo hero rule detail" if "hero" in layout else "photo name rule detail"
     for part in layout.split():
         if part == "banner":
             item = discord.MediaGalleryItem(
@@ -194,7 +198,8 @@ class CatsCog(commands.Cog):
         try:
             with ExitStack() as stack:
                 banner = banner_path(CATS[cat])
-                files = [stack.enter_context(closing(discord.File(banner)))]
+                files: list[discord.File] = []
+                combined = False
                 if "image" in guest:
                     media = guest["image"]
                 else:
@@ -203,9 +208,23 @@ class CatsCog(commands.Cog):
                         if guest
                         else await asyncio.to_thread(photo, cat, self.last_photo.get((gid, cat)))
                     )
-                    media = f"attachment://{path.name}"
-                    files.append(stack.enter_context(closing(discord.File(path, description=cat))))
-                post = await channel.send(view=arrival(cat, media), files=files)
+                    try:
+                        framed = await asyncio.to_thread(framed_photo, path, banner)
+                    except (OSError, ValueError):
+                        log.warning("Using original Purradox photo for %s", cat)
+                        framed = None
+                    if framed is None:
+                        upload = discord.File(path, description=cat)
+                    else:
+                        combined = True
+                        stream = stack.enter_context(BytesIO(framed))
+                        ext = "gif" if framed.startswith(b"GIF") else "jpg"
+                        upload = discord.File(stream, filename=f"purradox.{ext}", description=cat)
+                    media = f"attachment://{upload.filename}"
+                    files.append(stack.enter_context(closing(upload)))
+                if not combined:
+                    files.insert(0, stack.enter_context(closing(discord.File(banner))))
+                post = await channel.send(view=arrival(cat, media, combined=combined), files=files)
         except (discord.Forbidden, discord.NotFound):
             await self.disable(gid)
             return
