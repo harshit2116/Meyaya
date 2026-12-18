@@ -298,6 +298,7 @@ class MeyayaBot(commands.Bot):
         )
         await self.load_extension("bot.cogs.interactions")
         await self.load_extension("bot.cogs.daily")
+        await self.load_extension("bot.cogs.cats")
         await self.load_extension("bot.cogs.profile")
         await self.load_extension("bot.cogs.profile_studio")
         await self.load_extension("bot.cogs.ship")
@@ -648,6 +649,10 @@ class MeyayaBot(commands.Bot):
         delay = time.monotonic() - checked_at
         if delay >= 1:
             logger.info("slow_message_gate moderation_ms=%.0f", delay * 1000)
+        if message.guild and not message.author.bot and not message.webhook_id and message.content.strip().casefold() == "cat":
+            cafe: Any = self.get_cog("CatsCog")
+            if cafe and await cafe.catch(message):
+                return
         await self.process_commands(message)
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:

@@ -291,6 +291,10 @@ class ChatCog(commands.Cog):
             return
         if self.bot.user is None:
             return
+        if message.guild and (message.content or "").strip().casefold() == "cat":
+            cafe = getattr(self.bot, "get_cog", lambda _: None)("CatsCog")
+            if cafe and cafe.is_game_channel(message):
+                return
         if self.bot.chat_blacklist.is_blocked(
             message.guild.id if message.guild else None, message.author.id
         ):

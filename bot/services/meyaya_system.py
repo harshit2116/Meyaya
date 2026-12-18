@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from hashlib import blake2s
 import re
 from collections.abc import Callable
 
@@ -13,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.data.private_identity import AYAYA_USER_ID, PAPA_GUILD_ID, PrivateIdentity, get_private_identity
 from bot.models.meyaya_state import MeyayaGlobalState, MeyayaUserState
 from bot.repositories.meyaya_state import MeyayaStateRepository
+from bot.services.nicknames import decks, fuse, identity, rotation
 
 DEFAULT_ENERGY = 70
 CHAT_FAMILIARITY_COOLDOWN = timedelta(minutes=2)
@@ -33,23 +33,6 @@ WARM_LANGUAGE_PATTERN = re.compile(
     r"(?:amazing|cute|lovely|sweet))\b"
 )
 APOLOGY_PATTERN = re.compile(r"\b(?:i(?:'m|\s+am)\s+sorry|my\s+bad|sorry\s+meyaya)\b")
-
-NICKNAME_THEMES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
-    (("cat", "kitty", "neko"), ("Purradox", "Nine-Lives", "Whiskerplot")),
-    (("cookie", "biscuit", "crumb"), ("Crumbspiracy", "Snack Heist", "Cookie Eclipse")),
-    (("moon", "luna", "lunar"), ("Moonphase", "Lunar Plot", "Moonbeam")),
-    (("star", "nova", "astro"), ("Starlore", "Supernova", "Cosmic Static")),
-    (("ghost", "spirit", "phantom"), ("Boolevard", "Phantom Frequency", "Soft Haunt")),
-    (("dark", "shadow", "night"), ("After Dark", "Eclipse Mode", "Midnight Cut")),
-    (("angel", "heaven", "halo"), ("Halo Glitch", "Cloud Nine", "Heaven's Menace")),
-    (("demon", "devil", "hell"), ("Hex Appeal", "Inferno Lite", "Devilish Detail")),
-    (("king", "queen", "royal"), ("Crown Glitch", "Royal Side Quest", "Throne Energy")),
-    (("sleep", "dream", "yawn"), ("Dream Buffer", "Nap Prophecy", "Sleepy Plot")),
-    (("haru",), ("Haruniverse", "Spring Loaded", "Haru After Hours")),
-    (("ruru",), ("Rurenaissance", "Ruru Roulette", "Ruruphoria")),
-    (("ayaya",), ("Ayayaverse", "Ayayaclysm", "Ayaya Plotline")),
-)
-
 
 @dataclass(frozen=True, slots=True)
 class InteractionEffect:
@@ -612,110 +595,31 @@ class MeyayaSystemService:
             return
         if not force and state.familiarity < 20 and state.affection < 12:
             return
-        identity = cls._nickname_identity(display_name)
-        if identity is None:
-            # Wait for an interaction path that knows the verified Discord name.
+        preferred = (
+            "playful"
+            if state.annoyance >= 35
+            else "soft"
+            if state.affection >= 25
+            else "fantasy"
+            if state.familiarity >= 50
+            else "cool"
+        )
+        choices = rotation(
+            decks(display_name, getattr(state, "guild_id", 0), state.user_id), preferred
+        )
+        if not choices:
             return
-        stem, compact = identity
-        choices: tuple[str, ...]
-
-        if state.annoyance >= 35:
-            choices = (
-                f"The {stem} Incident",
-                f"{stem} Unsupervised",
-                f"{stem}.exe",
-                f"{cls._fuse(stem, 'calypse')}",
-                f"{stem} Side Quest",
-                f"Public Nuisance {stem}",
-            )
-        elif state.affection >= 25:
-            choices = (
-                cls._fuse(stem, "mallow"),
-                cls._fuse(stem, "beam"),
-                f"Honey {stem}",
-                f"{stem} Stardust",
-                f"{stem} a la Mode",
-                f"Pocket {stem}",
-            )
-        elif state.familiarity >= 50:
-            choices = (
-                cls._fuse(stem, "verse"),
-                f"The {stem} Effect",
-                f"{stem} After Hours",
-                f"{stem} Deluxe",
-                f"{stem} Lore Drop",
-                f"Director's Cut {stem}",
-            )
-        else:
-            choices = (
-                f"Plot Twist {stem}",
-                cls._fuse(stem, "coded"),
-                f"{stem} in 4K",
-                f"{stem} Side B",
-                cls._fuse(stem, "ology"),
-                f"The {stem} Edition",
-            )
-
-        themed = cls._themed_nicknames(stem, compact)
-        if themed:
-            # Theme matches deserve most of the draw without making every
-            # recognizable name resolve to exactly one nickname.
-            choices = themed + themed + choices
-
-        digest = blake2s(
-            f"nickname:v3:{state.user_id}:{compact}".encode(),
-            digest_size=2,
-        ).digest()
         revision = getattr(state, "nickname_revision", 0) or 0
-        index = (int.from_bytes(digest, "big") + revision) % len(choices)
         for offset in range(len(choices)):
-            candidate = choices[(index + offset) % len(choices)]
-            if candidate != previous:
+            candidate = choices[(revision + offset) % len(choices)]
+            if not previous or candidate.casefold() != previous.casefold():
                 state.nickname = candidate
-                break
+                if offset:
+                    state.nickname_revision = revision + offset
+                return
 
-    @classmethod
-    def _themed_nicknames(cls, stem: str, compact: str) -> tuple[str, ...]:
-        matches: list[str] = []
-        for keywords, ideas in NICKNAME_THEMES:
-            if any(keyword in compact for keyword in keywords):
-                matches.extend(
-                    idea if stem.casefold() in idea.casefold() else f"{stem} {idea}"
-                    for idea in ideas
-                )
-        return tuple(dict.fromkeys(matches))
-
-    @staticmethod
-    def _fuse(stem: str, ending: str) -> str:
-        """Join a name and playful ending without an obvious doubled seam."""
-
-        overlap = 0
-        left = stem.casefold()
-        right = ending.casefold()
-        for size in range(1, min(3, len(left), len(right)) + 1):
-            if left[-size:] == right[:size]:
-                overlap = size
-        return stem + ending[overlap:]
-
-    @staticmethod
-    def _nickname_identity(display_name: str | None) -> tuple[str, str] | None:
-        """Extract a readable name stem and a searchable compact identity."""
-
-        if not display_name or not display_name.strip():
-            return None
-        separated = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", display_name)
-        words = re.findall(r"[^\W\d_]+", separated, flags=re.UNICODE)
-        words = [word for word in words if len(word) >= 2]
-        if not words:
-            return None
-        wrappers = {"x", "xx", "xxx", "the", "its", "im"}
-        candidate = next((word for word in words if word.casefold() not in wrappers), words[0])
-        candidate = re.sub(r"(.)\1{2,}$", r"\1\1", candidate, flags=re.IGNORECASE)
-        if len(candidate) > 12:
-            candidate = candidate[:10]
-        stem = candidate[0].upper() + candidate[1:].lower()
-        compact = "".join(words).casefold()
-        return stem, compact
+    _fuse = staticmethod(fuse)
+    _nickname_identity = staticmethod(identity)
 
     @classmethod
     def _nickname_stem(cls, display_name: str | None) -> str | None:

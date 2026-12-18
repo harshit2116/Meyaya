@@ -16,6 +16,7 @@ from bot.app import MeyayaBot
 from bot.models.meyaya_state import MeyayaUserState
 from bot.repositories.meyaya_state import MeyayaStateRepository
 from bot.services.meyaya_system import MeyayaSystemService
+from bot.services.nicknames import decks
 from bot.services.profile_aesthetic import ProfileVisual
 from bot.services.profile_header import ProfileHeaderRenderer
 from bot.services.profilecheck_render import ProfileCheckRenderer
@@ -156,7 +157,13 @@ class ProfileCog(commands.Cog):
                 state = await MeyayaStateRepository(session).get_user(ctx.guild.id, ctx.author.id)
                 nickname, mode = (state.nickname, state.nickname_mode) if state else (None, "auto")
             view = NicknameView(
-                self.bot, ctx.guild.id, ctx.author.id, nickname, mode, self._update_nickname
+                self.bot,
+                ctx.guild.id,
+                ctx.author.id,
+                nickname,
+                mode,
+                self._update_nickname,
+                ctx.author.display_name,
             )
             view.message = await ctx.send(
                 view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
@@ -192,22 +199,45 @@ class ProfileCog(commands.Cog):
             elif action == "keep":
                 if state.nickname:
                     state.nickname_mode = "keep"
-                    message = f"Keeping your nickname: {state.nickname}"
+                    message = f"I’ll keep calling you {state.nickname}."
                 else:
                     message = "You don't have a nickname to keep. Try a re-roll first."
+            elif action.startswith("pick:"):
+                choice = action.removeprefix("pick:")
+                if state.nickname_mode == "off":
+                    message = "Enable nicknames before choosing one."
+                elif any(
+                    choice in pool for pool in decks(display_name, guild_id, user_id).values()
+                ):
+                    state.nickname = choice
+                    state.nickname_mode = "keep"
+                    message = "Saved for this server."
+                else:
+                    message = "Your name changed. Open /nickname for fresh suggestions."
+            elif action == "reroll" and state.nickname_mode == "off":
+                message = "Enable nicknames before re-rolling."
             elif action == "reroll":
-                previous = state.nickname
+                previous, old_mode, revision = (
+                    state.nickname,
+                    state.nickname_mode,
+                    state.nickname_revision,
+                )
                 state.nickname = None
                 state.nickname_mode = "auto"
-                state.nickname_revision += 1
+                if previous:
+                    state.nickname_revision += 1
                 MeyayaSystemService._assign_nickname_if_ready(
                     state, display_name, force=True, previous=previous
                 )
-                message = (
-                    f"Your new nickname: {state.nickname}"
-                    if state.nickname
-                    else "I couldn't make a nickname from that display name yet."
-                )
+                if state.nickname:
+                    message = f"Your new nickname is {state.nickname}."
+                else:
+                    state.nickname, state.nickname_mode, state.nickname_revision = (
+                        previous,
+                        old_mode,
+                        revision,
+                    )
+                    message = "I need a display name with letters to suggest a nickname."
             else:
                 state.nickname_mode = "auto"
                 message = "Nicknames are enabled. Let one develop naturally or re-roll now."
