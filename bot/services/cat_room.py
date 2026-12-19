@@ -476,6 +476,32 @@ def _stage(tick: int) -> Image.Image:
     return scene
 
 
+WALK_FRAMES = 10
+WALK_MS = 50
+SETTLE_FRAMES = 6
+
+
+def _walk_pose(hero: Image.Image, facing: str, frame: int) -> tuple[Image.Image, int, int]:
+    """Travel one tile, with two alternating footfalls and a planted landing."""
+    dx, dy = STEPS[facing]
+    progress = frame / WALK_FRAMES
+    remaining = 1 - progress * progress * (3 - 2 * progress)
+    x = -round(dx * 44 * remaining)
+    y = -round(dy * 40 * remaining)
+    swing = sin(tau * progress)
+    lift = round(3 * abs(swing))
+    if lift:
+        hero = hero.copy()
+        legs = hero.crop((0, 40, hero.width, 48))
+        hero.paste((0, 0, 0, 0), (0, 40, hero.width, 48))
+        for side in (-1, 1):
+            foot = legs.crop((0, 0, 19, 8) if side < 0 else (19, 0, 38, 8))
+            offset = round(dx * side * swing * 3)
+            top = 40 - (lift if side * swing > 0 else 0)
+            hero.paste(foot, ((0 if side < 0 else 19) + offset, top), foot)
+    return hero, x, y - lift // 2
+
+
 def _frame(
     names: tuple[str, ...],
     pos: Point,
@@ -484,6 +510,7 @@ def _frame(
     pet: bool,
     facing: str,
     tick: int,
+    walk: int | None = None,
 ) -> Image.Image:
     scene = _stage(tick).copy()
     draw = ImageDraw.Draw(scene, "RGBA")
@@ -499,19 +526,10 @@ def _frame(
         if wave > 0:
             hero = hero.copy()
             hero.paste(hero.crop((0, 0, hero.width, 38)), (0, 1))
-    if not pet and tick < 16:
-        # A short step and return inside the selected tile keeps the loop seamless.
-        stride = (0, 1, 0, -1)[(tick // 2) % 4]
-        dx, dy = STEPS[facing]
-        offset = min(tick, 16 - tick)
-        x += dx * offset
-        y += dy * offset
-        if stride:
-            hero = hero.copy()
-            foot = 12 if stride > 0 else 20
-            hero.paste(hero.crop((foot, 42, foot + 7, 48)), (foot, 40))
-            hero.paste((0, 0, 0, 0), (foot, 46, foot + 7, 48))
-            y -= 1
+    if walk is not None:
+        hero, offset_x, offset_y = _walk_pose(hero, facing, walk)
+        x += offset_x
+        y += offset_y
     actors = [(x, y, hero, False, 0)]
     for i, name in enumerate(names):
         chosen = focus == i
@@ -583,7 +601,14 @@ def _frame(
 
 @lru_cache(maxsize=12)
 def render(
-    names: tuple[str, ...], pos: Point, palette: tuple[RGB, RGB], focus: int, pet: bool, facing: str
+    names: tuple[str, ...],
+    pos: Point,
+    palette: tuple[RGB, RGB],
+    focus: int,
+    pet: bool,
+    facing: str,
+    phase: int = 0,
+    walking: bool = False,
 ) -> bytes:
     # Share a single palette across frames so the wood and rug never flicker.
     colours = background().copy()
@@ -603,8 +628,19 @@ def render(
     )
     colours.putpalette((colours.getpalette() or [])[: 194 * 3] + [v for c in accents for v in c])
     frames = []
-    for tick in range(FRAMES):
-        frame = _frame(names, pos, palette, focus, pet, facing, tick)
+    for index in range(WALK_FRAMES + SETTLE_FRAMES if walking else FRAMES):
+        elapsed = round(index * WALK_MS / FRAME_MS) if walking else index
+        tick = (phase + elapsed) % FRAMES
+        frame = _frame(
+            names,
+            pos,
+            palette,
+            focus,
+            pet,
+            facing,
+            tick,
+            index if walking and index < WALK_FRAMES else None,
+        )
         indexed = frame.quantize(palette=colours, dither=Image.Dither.NONE)
         frames.append(indexed.resize((768, 512), Image.Resampling.NEAREST))
     output = BytesIO()
@@ -613,8 +649,8 @@ def render(
         "GIF",
         save_all=True,
         append_images=frames[1:],
-        duration=FRAME_MS,
-        loop=0,
+        duration=WALK_MS if walking else FRAME_MS,
+        **({} if walking else {"loop": 0}),
         disposal=1,
         optimize=True,
     )

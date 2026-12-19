@@ -3,9 +3,22 @@
 import asyncio
 from contextlib import closing, suppress
 from io import BytesIO
+from time import monotonic
 from typing import Any
 import discord
-from bot.services.cat_room import RGB, SPOTS, START, STEPS, outfit, render, step
+from bot.services.cat_room import (
+    RGB,
+    SPOTS,
+    START,
+    STEPS,
+    SETTLE_FRAMES,
+    WALK_FRAMES,
+    WALK_MS,
+    outfit,
+    render,
+    step,
+)
+from bot.services.cottage_scenery import FRAMES, FRAME_MS
 from bot.services.mooncats import CATS, COLOURS
 
 
@@ -13,6 +26,7 @@ class RoomButton(discord.ui.Button["CatRoom"]):
     def __init__(self, action: str, label: str, disabled: bool = False):
         super().__init__(
             label=label,
+            custom_id=f"cottage:{action}",
             disabled=disabled,
             style=discord.ButtonStyle.primary if action == "pet" else discord.ButtonStyle.secondary,
         )
@@ -26,6 +40,7 @@ class RoomButton(discord.ui.Button["CatRoom"]):
 class Visit(discord.ui.Select["CatRoom"]):
     def __init__(self, room: "CatRoom"):
         super().__init__(
+            custom_id="cottage:visit",
             placeholder="Visit a cat",
             options=[
                 discord.SelectOption(
@@ -57,6 +72,10 @@ class CatRoom(discord.ui.LayoutView):
         self.pet = False
         self.message: discord.Message | None = None
         self.lock = asyncio.Lock()
+        self.pending = 0
+        self.started = monotonic()
+        self.phase = 0
+        self.next_step = 0.0
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -87,10 +106,27 @@ class CatRoom(discord.ui.LayoutView):
             self.facing = "left" if x < 3 else "right"
             self.pet = action == "pet"
 
-    async def draw(self) -> discord.File:
-        data = await asyncio.to_thread(
-            render, self.names, self.pos, self.palette, self.focus, self.pet, self.facing
+    def clock(self) -> int:
+        return (self.phase + round((monotonic() - self.started) * 1000 / FRAME_MS)) % FRAMES
+
+    async def footage(self, phase: int, walking: bool) -> bytes:
+        return await asyncio.to_thread(
+            render,
+            self.names,
+            self.pos,
+            self.palette,
+            self.focus,
+            self.pet,
+            self.facing,
+            phase,
+            walking,
         )
+
+    async def draw(self, walking: bool = False) -> discord.File:
+        phase = self.clock() if self.version else 0
+        data = await self.footage(phase, walking)
+        self.phase = phase
+        self.started = monotonic()
         self.version += 1
         filename = f"cottage-{self.version}.gif"
         self.clear_items()
@@ -151,16 +187,47 @@ class CatRoom(discord.ui.LayoutView):
         return False
 
     async def act(self, interaction: discord.Interaction, action: str) -> None:
-        if self.lock.locked() or self.is_finished():
+        if self.is_finished() or self.pending >= 3:
             await interaction.response.defer()
             return
-        async with self.lock:
+        self.pending += 1
+        try:
             await interaction.response.defer()
-            self.move(action)
-            with closing(await self.draw()) as file:
-                await interaction.edit_original_response(
-                    view=self, attachments=[file], allowed_mentions=discord.AllowedMentions.none()
-                )
+            async with self.lock:
+                if self.is_finished():
+                    return
+                if action in STEPS and not step(self.pos, action, len(self.names)):
+                    return
+                await asyncio.sleep(max(0, self.next_step - monotonic()))
+                self.move(action)
+                walking = action in STEPS
+                with closing(await self.draw(walking)) as file:
+                    await interaction.edit_original_response(
+                        view=self,
+                        attachments=[file],
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                version = self.version
+                self.started = monotonic()
+                self.next_step = self.started + WALK_FRAMES * WALK_MS / 1000 if walking else 0
+        finally:
+            self.pending -= 1
+        if not walking:
+            return
+        # Only the last step in a burst needs a looping idle attachment.
+        await asyncio.sleep(0.22)
+        if self.version != version or self.is_finished():
+            return
+        phase = (self.phase + round((WALK_FRAMES + SETTLE_FRAMES) * WALK_MS / FRAME_MS)) % FRAMES
+        data = await self.footage(phase, False)
+        await asyncio.sleep(max(0, self.next_step + SETTLE_FRAMES * WALK_MS / 1000 - monotonic()))
+        async with self.lock:
+            if self.version != version or self.is_finished():
+                return
+            with closing(discord.File(BytesIO(data), filename=f"cottage-{version}.gif")) as idle:
+                await interaction.edit_original_response(view=self, attachments=[idle])
+            self.phase = phase
+            self.started = monotonic()
 
     async def on_timeout(self) -> None:
         async with self.lock:
