@@ -136,7 +136,7 @@ COMMAND_ORDER: dict[str, tuple[str, ...]] = {
 COMMANDS: tuple[HelpCommand, ...] = (
     HelpCommand("guide", "guide", "Quick guide to chatting and playing with Meyaya.", "Essentials"),
     HelpCommand("vote", "vote", "Vote on top.gg for bonus AI replies.", "Essentials"),
-    HelpCommand("cats", "cats [album|leaderboard|status|setup|stop]", "Type cat to catch visiting cats and fill your Purradox album.", "Multiplayer Games"),
+    HelpCommand("cats", "cats [album|room|leaderboard|status|setup|stop]", "Catch visitors, browse your album or visit your pixel cottage.", "Multiplayer Games"),
     HelpCommand("elation", "elation [begin|stop|optout|status]", "Outwit Queen Meyaya during her channel takeover.", "Multiplayer Games"),
     HelpCommand("feedback", "feedback", "Join the support server for bugs or ideas.", "Essentials"),
     HelpCommand("serversetup", "serversetup", "Open the guided server setup menu.", "Server Admin"),

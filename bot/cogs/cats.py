@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from bot.app import MeyayaBot
 from bot.models.cats import Cafe, Catch
+from bot.views.cat_room import CatRoom, avatar_colours
 from bot.views.purradox import Album, leaderboard, setup_card
 from bot.services.mooncats import (
     CATS,
@@ -34,7 +35,7 @@ from bot.services.mooncats import (
 
 log = logging.getLogger(__name__)
 FEATURE = "Multiplayer Games"
-Action = Literal["album", "leaderboard", "status", "setup", "stop"]
+Action = Literal["album", "room", "leaderboard", "status", "setup", "stop"]
 
 
 class Slot(NamedTuple):
@@ -385,6 +386,9 @@ class CatsCog(commands.Cog):
                 f"**✦ Purradox**\n{status}\nAnother cat arrives 1 to 10 minutes after each catch."
             )
             return
+        if action == "room" and not ctx.bot_permissions.attach_files:
+            await ctx.send("I need Attach Files to show your cat cottage.", ephemeral=True)
+            return
         await ctx.defer()
         uid = ctx.author.id
         art = ctx.bot_permissions.attach_files
@@ -420,6 +424,12 @@ class CatsCog(commands.Cog):
                 owned = {name: n for name, n in counts}
         if action == "leaderboard":
             await self.send_panel(ctx, "leaderboard", leaderboard(board, uid, art))
+        elif action == "room":
+            room = CatRoom(gid, uid, owned, await avatar_colours(ctx.author))
+            with closing(await room.draw()) as file:
+                room.message = await ctx.send(
+                    view=room, file=file, allowed_mentions=discord.AllowedMentions.none()
+                )
         else:
             album = Album(uid, ctx.author.display_name, owned, art)
             album.message = await self.send_panel(ctx, "album", album)

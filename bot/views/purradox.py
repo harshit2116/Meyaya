@@ -157,6 +157,7 @@ class Album(discord.ui.LayoutView):
             elif complete == len(TIERS):
                 card.add_item(discord.ui.TextDisplay("✦ Collection complete"))
         if interactive:
+            card.add_item(discord.ui.TextDisplay("-# Visit your cats in the pixel cottage with `/cats room` or `uwu cats room`."))
             card.add_item(discord.ui.ActionRow(TierPicker(self.owned, tier)))
         self.add_item(card)
 
